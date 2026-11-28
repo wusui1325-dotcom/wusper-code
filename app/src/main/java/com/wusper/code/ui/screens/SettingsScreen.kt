@@ -27,7 +27,10 @@ import androidx.compose.ui.unit.dp
 import com.wusper.code.BuildConfig
 import com.wusper.code.data.i18n.Localization
 import com.wusper.code.data.model.*
+import androidx.compose.ui.platform.LocalContext
+import com.wusper.code.ui.components.FailurePoliciesEditor
 import com.wusper.code.ui.components.WusperLogoImage
+import com.wusper.code.ui.components.openAllFilesAccessSettings
 import com.wusper.code.ui.components.permissionIcon
 import com.wusper.code.ui.onboarding.MonoFilledButton
 import com.wusper.code.ui.onboarding.monoTextFieldColors
@@ -79,28 +82,12 @@ fun SettingsScreen(
         SettingsCategory.AGENT_HARNESS -> strings.catAgentHarness
         SettingsCategory.LINUX_WORKSPACE -> strings.catLinuxWorkspace
         SettingsCategory.APPEARANCE -> strings.catAppearance
-        SettingsCategory.INPUT_INTERACTION -> when (settings.language) {
-            AppLanguage.ZH_TW -> "輸入與互動"
-            AppLanguage.ZH_CN -> "输入与交互"
-            AppLanguage.EN -> "Input & Interaction"
-        }
-        SettingsCategory.NOTIFICATIONS -> when (settings.language) {
-            AppLanguage.ZH_TW -> "通知與回饋"
-            AppLanguage.ZH_CN -> "通知与反馈"
-            AppLanguage.EN -> "Notifications"
-        }
-        SettingsCategory.SECURITY_PRIVACY -> when (settings.language) {
-            AppLanguage.ZH_TW -> "安全與隱私"
-            AppLanguage.ZH_CN -> "安全与隐私"
-            AppLanguage.EN -> "Security & Privacy"
-        }
+        SettingsCategory.INPUT_INTERACTION -> strings.catInputInteraction
+        SettingsCategory.NOTIFICATIONS -> strings.catNotifications
+        SettingsCategory.SECURITY_PRIVACY -> strings.catSecurityPrivacy
         SettingsCategory.LANGUAGE -> strings.catLanguage
         SettingsCategory.BACKUP_STORAGE -> strings.catDataPrivacy
-        SettingsCategory.DEVELOPER -> when (settings.language) {
-            AppLanguage.ZH_TW -> "開發者與診斷"
-            AppLanguage.ZH_CN -> "开发者与诊断"
-            AppLanguage.EN -> "Developer & Debug"
-        }
+        SettingsCategory.DEVELOPER -> strings.catDeveloper
         SettingsCategory.ABOUT -> strings.catAbout
     }
 
@@ -111,7 +98,6 @@ fun SettingsScreen(
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
-        // Top Header
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
@@ -287,8 +273,8 @@ fun SettingsScreen(
         AlertDialog(
             onDismissRequest = { confirmClearHistory = false },
             icon = { Icon(Icons.Rounded.DeleteForever, contentDescription = null) },
-            title = { Text("Clear all conversation history?") },
-            text = { Text("This permanently deletes all saved sessions in private app storage.") },
+            title = { Text(strings.dialogClearHistoryTitle) },
+            text = { Text(strings.dialogClearHistoryBody) },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -307,12 +293,12 @@ fun SettingsScreen(
         AlertDialog(
             onDismissRequest = { showImportDialog = false },
             icon = { Icon(Icons.Rounded.FileUpload, contentDescription = null) },
-            title = { Text("Import Configuration JSON") },
+            title = { Text(strings.dialogImportTitle) },
             text = {
                 TextField(
                     value = importJsonText,
                     onValueChange = { importJsonText = it },
-                    placeholder = { Text("Paste exported Wusper Code settings JSON...") },
+                    placeholder = { Text(strings.dialogImportHint) },
                     minLines = 5,
                     maxLines = 10,
                     colors = monoTextFieldColors(),
@@ -324,7 +310,7 @@ fun SettingsScreen(
                 TextButton(
                     onClick = {
                         val ok = vm.importConfigJson(importJsonText)
-                        feedbackToast = if (ok) "Config imported" else "Invalid JSON"
+                        feedbackToast = if (ok) strings.toastConfigImported else strings.toastInvalidJson
                         if (ok) {
                             importJsonText = ""
                             showImportDialog = false
@@ -343,7 +329,7 @@ fun SettingsScreen(
         AlertDialog(
             onDismissRequest = { showPromptPreview = false },
             icon = { Icon(Icons.Rounded.Preview, contentDescription = null) },
-            title = { Text("Live Agent System Prompt") },
+            title = { Text(strings.dialogPromptTitle) },
             text = {
                 Column(modifier = Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
                     Text(
@@ -355,7 +341,7 @@ fun SettingsScreen(
             confirmButton = {
                 TextButton(onClick = {
                     clipboard.setText(AnnotatedString(promptText))
-                    feedbackToast = "Prompt copied"
+                    feedbackToast = strings.toastPromptCopied
                     showPromptPreview = false
                 }) { Text(strings.copy) }
             },
@@ -383,10 +369,11 @@ private fun SettingsCategoryContent(
 ) {
     val s = state.settings
     val strings = Localization.of(s.language)
+    val context = LocalContext.current
 
     when (category) {
         SettingsCategory.MODEL_API -> {
-            SettingsCard(title = "API Provider & Endpoint", icon = Icons.Rounded.CloudQueue) {
+            SettingsCard(title = strings.cardApiProvider, icon = Icons.Rounded.CloudQueue) {
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.horizontalScroll(rememberScrollState())
@@ -410,7 +397,7 @@ private fun SettingsCategoryContent(
                                 .padding(horizontal = 12.dp, vertical = 8.dp)
                         ) {
                             Text(
-                                preset.name,
+                                Localization.providerDisplayName(s.language, preset),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
                             )
@@ -421,7 +408,7 @@ private fun SettingsCategoryContent(
                 TextField(
                     value = s.apiBaseUrl,
                     onValueChange = { v -> vm.updateSettings { it.copy(apiBaseUrl = v) } },
-                    label = { Text("Base URL") },
+                    label = { Text(strings.labelBaseUrl) },
                     singleLine = true,
                     colors = monoTextFieldColors(),
                     shape = RoundedCornerShape(12.dp),
@@ -431,7 +418,7 @@ private fun SettingsCategoryContent(
                 TextField(
                     value = s.apiKey,
                     onValueChange = { v -> vm.updateSettings { it.copy(apiKey = v) } },
-                    label = { Text("API Key (BYOK)") },
+                    label = { Text(strings.labelApiKeyByok) },
                     singleLine = true,
                     visualTransformation = if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
                     trailingIcon = {
@@ -447,7 +434,7 @@ private fun SettingsCategoryContent(
                 TextField(
                     value = s.organizationId,
                     onValueChange = { v -> vm.updateSettings { it.copy(organizationId = v) } },
-                    label = { Text("Organization / Project ID (Optional)") },
+                    label = { Text(strings.labelOrgId) },
                     singleLine = true,
                     colors = monoTextFieldColors(),
                     shape = RoundedCornerShape(12.dp),
@@ -465,7 +452,7 @@ private fun SettingsCategoryContent(
                                 .padding(horizontal = 12.dp, vertical = 7.dp)
                         ) {
                             Text(
-                                proto.name,
+                                Localization.protocolLabel(s.language, proto),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
                             )
@@ -480,11 +467,11 @@ private fun SettingsCategoryContent(
                 }
             }
 
-            SettingsCard(title = "Model, Reasoning & Sampling", icon = Icons.Rounded.Tune) {
+            SettingsCard(title = strings.cardModelSampling, icon = Icons.Rounded.Tune) {
                 TextField(
                     value = s.selectedModel,
                     onValueChange = { v -> vm.updateSettings { it.copy(selectedModel = v) } },
-                    label = { Text("Active Model ID") },
+                    label = { Text(strings.labelActiveModel) },
                     singleLine = true,
                     colors = monoTextFieldColors(),
                     shape = RoundedCornerShape(12.dp),
@@ -494,7 +481,7 @@ private fun SettingsCategoryContent(
                 TextField(
                     value = s.fallbackModel,
                     onValueChange = { v -> vm.updateSettings { it.copy(fallbackModel = v) } },
-                    label = { Text("Fallback Model ID (Optional)") },
+                    label = { Text(strings.labelFallbackModel) },
                     singleLine = true,
                     colors = monoTextFieldColors(),
                     shape = RoundedCornerShape(12.dp),
@@ -524,32 +511,32 @@ private fun SettingsCategoryContent(
                     }
                 }
                 Spacer(Modifier.height(10.dp))
-                SliderRow("Temperature", s.temperature, 0f..1.5f, "${"%.2f".format(s.temperature)}") { v ->
+                SliderRow(strings.labelTemperature, s.temperature, 0f..1.5f, "${"%.2f".format(s.temperature)}") { v ->
                     vm.updateSettings { it.copy(temperature = v) }
                 }
-                SliderRow("Top-P", s.topP, 0.1f..1f, "${"%.2f".format(s.topP)}") { v ->
+                SliderRow(strings.labelTopP, s.topP, 0.1f..1f, "${"%.2f".format(s.topP)}") { v ->
                     vm.updateSettings { it.copy(topP = v) }
                 }
-                SliderRow("Frequency Penalty", s.frequencyPenalty, -2f..2f, "${"%.2f".format(s.frequencyPenalty)}") { v ->
+                SliderRow(strings.labelFreqPenalty, s.frequencyPenalty, -2f..2f, "${"%.2f".format(s.frequencyPenalty)}") { v ->
                     vm.updateSettings { it.copy(frequencyPenalty = v) }
                 }
-                SliderRow("Presence Penalty", s.presencePenalty, -2f..2f, "${"%.2f".format(s.presencePenalty)}") { v ->
+                SliderRow(strings.labelPresPenalty, s.presencePenalty, -2f..2f, "${"%.2f".format(s.presencePenalty)}") { v ->
                     vm.updateSettings { it.copy(presencePenalty = v) }
                 }
-                SliderRow("Max Output Tokens", s.maxOutputTokens.toFloat(), 1024f..32768f, "${s.maxOutputTokens}") { v ->
+                SliderRow(strings.labelMaxOutputTokens, s.maxOutputTokens.toFloat(), 1024f..32768f, "${s.maxOutputTokens}") { v ->
                     vm.updateSettings { it.copy(maxOutputTokens = v.roundToInt()) }
                 }
-                SliderRow("Request Timeout (s)", s.requestTimeoutSeconds.toFloat(), 30f..600f, "${s.requestTimeoutSeconds}s") { v ->
+                SliderRow(strings.labelRequestTimeout, s.requestTimeoutSeconds.toFloat(), 30f..600f, "${s.requestTimeoutSeconds}s") { v ->
                     vm.updateSettings { it.copy(requestTimeoutSeconds = v.roundToInt()) }
                 }
-                SliderRow("Auto-Retry on 429 / 5xx", s.maxApiRetries.toFloat(), 0f..5f, "${s.maxApiRetries}") { v ->
+                SliderRow(strings.labelAutoRetry, s.maxApiRetries.toFloat(), 0f..5f, "${s.maxApiRetries}") { v ->
                     vm.updateSettings { it.copy(maxApiRetries = v.roundToInt()) }
                 }
                 Spacer(Modifier.height(8.dp))
                 TextField(
                     value = s.customHeadersRaw,
                     onValueChange = { v -> vm.updateSettings { it.copy(customHeadersRaw = v) } },
-                    label = { Text("Custom HTTP Headers (Header: Value per line)") },
+                    label = { Text(strings.labelCustomHeaders) },
                     minLines = 2,
                     colors = monoTextFieldColors(),
                     shape = RoundedCornerShape(12.dp),
@@ -559,7 +546,7 @@ private fun SettingsCategoryContent(
         }
 
         SettingsCategory.AGENT_HARNESS -> {
-            SettingsCard(title = "Permissions & Command Policies", icon = Icons.Rounded.Shield) {
+            SettingsCard(title = strings.cardPermPolicies, icon = Icons.Rounded.Shield) {
                 PermissionLevel.entries.forEach { level ->
                     val active = s.permissionLevel == level
                     Row(
@@ -596,7 +583,7 @@ private fun SettingsCategoryContent(
                 TextField(
                     value = s.safeCommandsWhitelist,
                     onValueChange = { v -> vm.updateSettings { it.copy(safeCommandsWhitelist = v) } },
-                    label = { Text("Auto-Review Safe Commands Whitelist (CSV)") },
+                    label = { Text(strings.labelSafeWhitelist) },
                     minLines = 2,
                     colors = monoTextFieldColors(),
                     shape = RoundedCornerShape(12.dp),
@@ -606,7 +593,7 @@ private fun SettingsCategoryContent(
                 TextField(
                     value = s.blockedCommandsBlacklist,
                     onValueChange = { v -> vm.updateSettings { it.copy(blockedCommandsBlacklist = v) } },
-                    label = { Text("Hard-Blocked Dangerous Commands Blacklist (CSV)") },
+                    label = { Text(strings.labelBlockedBlacklist) },
                     minLines = 2,
                     colors = monoTextFieldColors(),
                     shape = RoundedCornerShape(12.dp),
@@ -614,36 +601,36 @@ private fun SettingsCategoryContent(
                 )
             }
 
-            SettingsCard(title = "Autonomous Loop, Context & Subagents", icon = Icons.Rounded.Hub) {
-                SwitchRow("Auto-Continue Until <done>", "Allow agent to continue multi-step execution whenever <done> is absent", s.autoContinueWithoutDone) { v ->
+            SettingsCard(title = strings.cardLoopContext, icon = Icons.Rounded.Hub) {
+                SwitchRow(strings.swAutoContinueTitle, strings.swAutoContinueSub, s.autoContinueWithoutDone) { v ->
                     vm.updateSettings { it.copy(autoContinueWithoutDone = v) }
                 }
-                SliderRow("Max Auto-Continue Steps", s.maxAgentSteps.toFloat(), 5f..100f, "${s.maxAgentSteps}") { v ->
+                SliderRow(strings.labelMaxSteps, s.maxAgentSteps.toFloat(), 5f..100f, "${s.maxAgentSteps}") { v ->
                     vm.updateSettings { it.copy(maxAgentSteps = v.roundToInt()) }
                 }
-                SliderRow("Subagent Max Recursion Depth", s.subagentMaxDepth.toFloat(), 1f..5f, "${s.subagentMaxDepth}") { v ->
+                SliderRow(strings.labelSubagentDepth, s.subagentMaxDepth.toFloat(), 1f..5f, "${s.subagentMaxDepth}") { v ->
                     vm.updateSettings { it.copy(subagentMaxDepth = v.roundToInt()) }
                 }
-                SliderRow("Context Window Budget (tokens)", s.contextWindowTokens.toFloat(), 16000f..512000f, "${s.contextWindowTokens}") { v ->
+                SliderRow(strings.labelContextWindow, s.contextWindowTokens.toFloat(), 16000f..512000f, "${s.contextWindowTokens}") { v ->
                     vm.updateSettings { it.copy(contextWindowTokens = v.roundToInt()) }
                 }
-                SliderRow("Auto-Compact Threshold", s.autoCompactThresholdPercent.toFloat(), 50f..95f, "${s.autoCompactThresholdPercent}%") { v ->
+                SliderRow(strings.labelAutoCompact, s.autoCompactThresholdPercent.toFloat(), 50f..95f, "${s.autoCompactThresholdPercent}%") { v ->
                     vm.updateSettings { it.copy(autoCompactThresholdPercent = v.roundToInt()) }
                 }
-                SwitchRow("Inject Workspace File Tree", "Include directory tree snapshot in system context", s.includeWorkspaceTreeInContext) { v ->
+                SwitchRow(strings.swInjectTreeTitle, strings.swInjectTreeSub, s.includeWorkspaceTreeInContext) { v ->
                     vm.updateSettings { it.copy(includeWorkspaceTreeInContext = v) }
                 }
-                SliderRow("Workspace Tree Scan Depth", s.workspaceTreeMaxDepth.toFloat(), 1f..5f, "${s.workspaceTreeMaxDepth}") { v ->
+                SliderRow(strings.labelTreeDepth, s.workspaceTreeMaxDepth.toFloat(), 1f..5f, "${s.workspaceTreeMaxDepth}") { v ->
                     vm.updateSettings { it.copy(workspaceTreeMaxDepth = v.roundToInt()) }
                 }
-                SwitchRow("Inject Linux Diagnostics", "Provide OS, shell, and available CLI tools to agent", s.includeLinuxDiagnosticsInContext) { v ->
+                SwitchRow(strings.swInjectDiagTitle, strings.swInjectDiagSub, s.includeLinuxDiagnosticsInContext) { v ->
                     vm.updateSettings { it.copy(includeLinuxDiagnosticsInContext = v) }
                 }
                 Spacer(Modifier.height(8.dp))
                 TextField(
                     value = s.subagentModelOverride,
                     onValueChange = { v -> vm.updateSettings { it.copy(subagentModelOverride = v) } },
-                    label = { Text("Subagent Model Override (blank = same as main)") },
+                    label = { Text(strings.labelSubagentModel) },
                     singleLine = true,
                     colors = monoTextFieldColors(),
                     shape = RoundedCornerShape(12.dp),
@@ -651,11 +638,66 @@ private fun SettingsCategoryContent(
                 )
             }
 
-            SettingsCard(title = "Memory & Custom System Prompt", icon = Icons.Rounded.Memory) {
+            SettingsCard(
+                title = when (s.language) {
+                    AppLanguage.ZH_TW -> "遇到此類問題時的處理策略"
+                    AppLanguage.ZH_CN -> "遇到此类问题时的处理策略"
+                    AppLanguage.EN -> "Exception & Failure Handling Policies"
+                },
+                icon = Icons.Rounded.Rule
+            ) {
+                FailurePoliciesEditor(
+                    settings = s,
+                    onUpdate = { vm.updateSettings(it) }
+                )
+            }
+
+            SettingsCard(
+                title = when (s.language) {
+                    AppLanguage.ZH_TW -> "輸出規範與獨立 AI 自動審查"
+                    AppLanguage.ZH_CN -> "输出规范与独立 AI 自动审查"
+                    AppLanguage.EN -> "Output Policy & Independent AI Reviewer"
+                },
+                icon = Icons.Rounded.VerifiedUser
+            ) {
+                SwitchRow(
+                    title = when (s.language) {
+                        AppLanguage.ZH_TW -> "程式碼存成工作區檔案，不直接貼進回覆"
+                        AppLanguage.ZH_CN -> "代码存成工作区文件，不直接贴进回复"
+                        AppLanguage.EN -> "Save Code to Workspace Files Instead of <reply>"
+                    },
+                    subtitle = when (s.language) {
+                        AppLanguage.ZH_TW -> "要求代理將程式碼寫入工作區檔案，僅在 <reply> 報告路徑與摘要"
+                        AppLanguage.ZH_CN -> "要求代理将代码写入工作区文件，仅在 <reply> 报告路径与摘要"
+                        AppLanguage.EN -> "Instruct agent to write code files to workspace and only report paths in <reply>"
+                    },
+                    checked = s.saveCodeToWorkspaceInsteadOfReply
+                ) { v -> vm.updateSettings { it.copy(saveCodeToWorkspaceInsteadOfReply = v) } }
+                Spacer(Modifier.height(8.dp))
+                TextField(
+                    value = s.autoReviewerModelOverride,
+                    onValueChange = { v -> vm.updateSettings { it.copy(autoReviewerModelOverride = v) } },
+                    label = {
+                        Text(
+                            when (s.language) {
+                                AppLanguage.ZH_TW -> "自動審查獨立 AI 模型（留空則與主模型相同）"
+                                AppLanguage.ZH_CN -> "自动审查独立 AI 模型（留空则与主模型相同）"
+                                AppLanguage.EN -> "Independent AI Reviewer Model (blank = main model)"
+                            }
+                        )
+                    },
+                    singleLine = true,
+                    colors = monoTextFieldColors(),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
+            SettingsCard(title = strings.cardMemoryPrompt, icon = Icons.Rounded.Memory) {
                 TextField(
                     value = s.userMemoryNotes,
                     onValueChange = { v -> vm.updateSettings { it.copy(userMemoryNotes = v) } },
-                    label = { Text("Persistent User Memory / Coding Rules") },
+                    label = { Text(strings.labelUserMemory) },
                     minLines = 3,
                     colors = monoTextFieldColors(),
                     shape = RoundedCornerShape(12.dp),
@@ -665,7 +707,7 @@ private fun SettingsCategoryContent(
                 TextField(
                     value = s.customSystemPrompt,
                     onValueChange = { v -> vm.updateSettings { it.copy(customSystemPrompt = v) } },
-                    label = { Text("Custom System Prompt Appendix") },
+                    label = { Text(strings.labelCustomSystemPrompt) },
                     minLines = 3,
                     colors = monoTextFieldColors(),
                     shape = RoundedCornerShape(12.dp),
@@ -675,7 +717,7 @@ private fun SettingsCategoryContent(
         }
 
         SettingsCategory.LINUX_WORKSPACE -> {
-            SettingsCard(title = "Workspace Storage", icon = Icons.Rounded.FolderOpen) {
+            SettingsCard(title = strings.cardWorkspaceStorage, icon = Icons.Rounded.FolderOpen) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     MonoFilledButton(
                         icon = Icons.Rounded.Inventory2,
@@ -692,31 +734,48 @@ private fun SettingsCategoryContent(
                 }
                 Spacer(Modifier.height(10.dp))
                 Text(
-                    text = "Active Path: ${vm.resolveWorkspaceDir().absolutePath}",
+                    text = "${strings.labelActivePath}${vm.resolveWorkspaceDir().absolutePath}",
                     style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(Modifier.height(10.dp))
+                val hasAllFiles = vm.hasAllFilesAccess()
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.padding(bottom = 10.dp)
+                ) {
+                    MonoFilledButton(
+                        icon = if (hasAllFiles) Icons.Rounded.VerifiedUser else Icons.Rounded.AdminPanelSettings,
+                        label = when (s.language) {
+                            AppLanguage.ZH_TW -> if (hasAllFiles) "已授權完整檔案存取權" else "授權 Android 完整檔案存取權"
+                            AppLanguage.ZH_CN -> if (hasAllFiles) "已授权完整文件访问权" else "授权 Android 完整文件访问权"
+                            AppLanguage.EN -> if (hasAllFiles) "All Files Access Granted" else "Grant All Files Access"
+                        },
+                        secondary = hasAllFiles,
+                        onClick = { openAllFilesAccessSettings(context) }
+                    )
+                }
                 MonoFilledButton(
                     icon = Icons.Rounded.CleaningServices,
-                    label = "Clear Workspace Temp & Attachments",
+                    label = strings.btnClearWorkspaceTemp,
                     secondary = true,
                     onClick = {
                         val count = vm.clearWorkspaceTempFiles()
-                        onNotify("Cleared $count temp files")
+                        onNotify(strings.toastClearedTemp.format(count))
                     }
                 )
             }
 
-            SettingsCard(title = "Local Linux Shell & Network", icon = Icons.Rounded.Terminal) {
-                SwitchRow("Agent Network Access", "Enable <fetch>, external tools, and networked shell commands", s.networkAccessEnabled) { v ->
+            SettingsCard(title = strings.cardLinuxShell, icon = Icons.Rounded.Terminal) {
+                SwitchRow(strings.swNetworkAccessTitle, strings.swNetworkAccessSub, s.networkAccessEnabled) { v ->
                     vm.updateSettings { it.copy(networkAccessEnabled = v) }
                 }
                 Spacer(Modifier.height(8.dp))
                 TextField(
                     value = s.shellBinaryPath,
                     onValueChange = { v -> vm.updateSettings { it.copy(shellBinaryPath = v) } },
-                    label = { Text("Shell Binary Path") },
+                    label = { Text(strings.labelShellBinary) },
                     singleLine = true,
                     colors = monoTextFieldColors(),
                     shape = RoundedCornerShape(12.dp),
@@ -740,24 +799,24 @@ private fun SettingsCategoryContent(
                 TextField(
                     value = s.httpProxyUrl,
                     onValueChange = { v -> vm.updateSettings { it.copy(httpProxyUrl = v) } },
-                    label = { Text("HTTP / SOCKS Proxy URL (Optional)") },
+                    label = { Text(strings.labelHttpProxy) },
                     singleLine = true,
                     colors = monoTextFieldColors(),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(Modifier.height(8.dp))
-                SliderRow("Command Timeout (s)", s.commandTimeoutSeconds.toFloat(), 10f..300f, "${s.commandTimeoutSeconds}s") { v ->
+                SliderRow(strings.labelCommandTimeout, s.commandTimeoutSeconds.toFloat(), 10f..300f, "${s.commandTimeoutSeconds}s") { v ->
                     vm.updateSettings { it.copy(commandTimeoutSeconds = v.roundToInt()) }
                 }
-                SliderRow("Max Output Chars", s.maxCommandOutputChars.toFloat(), 2000f..64000f, "${s.maxCommandOutputChars}") { v ->
+                SliderRow(strings.labelMaxOutputChars, s.maxCommandOutputChars.toFloat(), 2000f..64000f, "${s.maxCommandOutputChars}") { v ->
                     vm.updateSettings { it.copy(maxCommandOutputChars = v.roundToInt()) }
                 }
                 Spacer(Modifier.height(8.dp))
                 TextField(
                     value = s.customEnvVarsRaw,
                     onValueChange = { v -> vm.updateSettings { it.copy(customEnvVarsRaw = v) } },
-                    label = { Text("Environment Variables (KEY=VALUE per line)") },
+                    label = { Text(strings.labelEnvVars) },
                     minLines = 2,
                     colors = monoTextFieldColors(),
                     shape = RoundedCornerShape(12.dp),
@@ -766,7 +825,7 @@ private fun SettingsCategoryContent(
                 Spacer(Modifier.height(10.dp))
                 MonoFilledButton(
                     icon = Icons.Rounded.Troubleshoot,
-                    label = "Refresh Environment Diagnostics",
+                    label = strings.btnRefreshDiagnostics,
                     secondary = true,
                     onClick = { vm.refreshEnvDiagnostics() }
                 )
@@ -787,7 +846,7 @@ private fun SettingsCategoryContent(
         }
 
         SettingsCategory.APPEARANCE -> {
-            SettingsCard(title = "Monochrome Theme", icon = Icons.Rounded.Contrast) {
+            SettingsCard(title = strings.cardMonoTheme, icon = Icons.Rounded.Contrast) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     ThemeMode.entries.forEach { mode ->
                         val active = s.themeMode == mode
@@ -801,7 +860,7 @@ private fun SettingsCategoryContent(
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                mode.name,
+                                Localization.themeLabel(s.language, mode),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
                             )
@@ -810,126 +869,126 @@ private fun SettingsCategoryContent(
                 }
             }
 
-            SettingsCard(title = "Main Screen Background", icon = Icons.Rounded.Wallpaper) {
+            SettingsCard(title = strings.cardMainBg, icon = Icons.Rounded.Wallpaper) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    MonoFilledButton(icon = Icons.Rounded.Upload, label = "Upload Background", onClick = onPickBg)
+                    MonoFilledButton(icon = Icons.Rounded.Upload, label = strings.btnUploadBg, onClick = onPickBg)
                     if (s.customBackgroundPath.isNotBlank()) {
                         MonoFilledButton(
                             icon = Icons.Rounded.DeleteOutline,
-                            label = "Remove",
+                            label = strings.remove,
                             secondary = true,
                             onClick = { vm.clearCustomBackground() }
                         )
                     }
                 }
                 Spacer(Modifier.height(10.dp))
-                SliderRow("Background Opacity", s.backgroundOpacity, 0.05f..1f, "${(s.backgroundOpacity * 100).roundToInt()}%") { v ->
+                SliderRow(strings.labelBgOpacity, s.backgroundOpacity, 0.05f..1f, "${(s.backgroundOpacity * 100).roundToInt()}%") { v ->
                     vm.updateSettings { it.copy(backgroundOpacity = v) }
                 }
-                SliderRow("Background Scrim Dimming", s.backgroundScrim, 0f..0.85f, "${(s.backgroundScrim * 100).roundToInt()}%") { v ->
+                SliderRow(strings.labelBgScrim, s.backgroundScrim, 0f..0.85f, "${(s.backgroundScrim * 100).roundToInt()}%") { v ->
                     vm.updateSettings { it.copy(backgroundScrim = v) }
                 }
-                SliderRow("Background Blur Radius", s.backgroundBlurRadius, 0f..24f, "${s.backgroundBlurRadius.roundToInt()}dp") { v ->
+                SliderRow(strings.labelBgBlur, s.backgroundBlurRadius, 0f..24f, "${s.backgroundBlurRadius.roundToInt()}dp") { v ->
                     vm.updateSettings { it.copy(backgroundBlurRadius = v) }
                 }
             }
 
-            SettingsCard(title = "Tablet Layout & Typography", icon = Icons.Rounded.TabletAndroid) {
-                SliderRow("Sidebar Width Ratio", s.sidebarWidthFraction, 0.20f..0.35f, "${(s.sidebarWidthFraction * 100).roundToInt()}%") { v ->
+            SettingsCard(title = strings.cardTabletLayout, icon = Icons.Rounded.TabletAndroid) {
+                SliderRow(strings.labelSidebarWidth, s.sidebarWidthFraction, 0.20f..0.35f, "${(s.sidebarWidthFraction * 100).roundToInt()}%") { v ->
                     vm.updateSettings { it.copy(sidebarWidthFraction = v) }
                 }
-                SliderRow("Input Bar Side Margin", s.inputHorizontalMarginFraction, 0.15f..0.25f, "${(s.inputHorizontalMarginFraction * 100).roundToInt()}%") { v ->
+                SliderRow(strings.labelInputMargin, s.inputHorizontalMarginFraction, 0.15f..0.25f, "${(s.inputHorizontalMarginFraction * 100).roundToInt()}%") { v ->
                     vm.updateSettings { it.copy(inputHorizontalMarginFraction = v) }
                 }
-                SliderRow("Message Stream Max Width", s.messageMaxWidthDp.toFloat(), 640f..1200f, "${s.messageMaxWidthDp}dp") { v ->
+                SliderRow(strings.labelMessageMaxWidth, s.messageMaxWidthDp.toFloat(), 640f..1200f, "${s.messageMaxWidthDp}dp") { v ->
                     vm.updateSettings { it.copy(messageMaxWidthDp = v.roundToInt()) }
                 }
-                SliderRow("UI Font Scale", s.uiFontScale, 0.85f..1.30f, "${"%.2f".format(s.uiFontScale)}x") { v ->
+                SliderRow(strings.labelUiFontScale, s.uiFontScale, 0.85f..1.30f, "${"%.2f".format(s.uiFontScale)}x") { v ->
                     vm.updateSettings { it.copy(uiFontScale = v) }
                 }
-                SliderRow("Code Font Size", s.codeFontSizeSp, 10f..18f, "${s.codeFontSizeSp.roundToInt()}sp") { v ->
+                SliderRow(strings.labelCodeFontSize, s.codeFontSizeSp, 10f..18f, "${s.codeFontSizeSp.roundToInt()}sp") { v ->
                     vm.updateSettings { it.copy(codeFontSizeSp = v) }
                 }
-                SwitchRow("Compact Message Density", "Tighter vertical rhythm for long coding sessions", s.compactMessageDensity) { v ->
+                SwitchRow(strings.swCompactDensityTitle, strings.swCompactDensitySub, s.compactMessageDensity) { v ->
                     vm.updateSettings { it.copy(compactMessageDensity = v) }
                 }
-                SwitchRow("Show Quick Starter Prompts", "Display starter chips on empty main canvas", s.showQuickStarterPrompts) { v ->
+                SwitchRow(strings.swQuickStartersTitle, strings.swQuickStartersSub, s.showQuickStarterPrompts) { v ->
                     vm.updateSettings { it.copy(showQuickStarterPrompts = v) }
                 }
-                SwitchRow("Show Model Badge on Replies", "Display which model generated each assistant turn", s.showModelBadgeOnReplies) { v ->
+                SwitchRow(strings.swModelBadgeTitle, strings.swModelBadgeSub, s.showModelBadgeOnReplies) { v ->
                     vm.updateSettings { it.copy(showModelBadgeOnReplies = v) }
                 }
-                SwitchRow("Show Timestamps on Messages", "Show send/completion time beside bubbles", s.showTimestampsOnMessages) { v ->
+                SwitchRow(strings.swTimestampsTitle, strings.swTimestampsSub, s.showTimestampsOnMessages) { v ->
                     vm.updateSettings { it.copy(showTimestampsOnMessages = v) }
                 }
-                SwitchRow("Show Streaming Cursor", "Display live cursor indicator while streaming <reply>", s.showStreamingCursor) { v ->
+                SwitchRow(strings.swStreamCursorTitle, strings.swStreamCursorSub, s.showStreamingCursor) { v ->
                     vm.updateSettings { it.copy(showStreamingCursor = v) }
                 }
-                SwitchRow("Auto-Expand <thinking>", "Expand reasoning blocks automatically (default hidden)", s.autoExpandThinking) { v ->
+                SwitchRow(strings.swAutoExpandThinkTitle, strings.swAutoExpandThinkSub, s.autoExpandThinking) { v ->
                     vm.updateSettings { it.copy(autoExpandThinking = v) }
                 }
-                SwitchRow("Auto-Expand <working>", "Expand working progress blocks automatically (default hidden)", s.autoExpandWorking) { v ->
+                SwitchRow(strings.swAutoExpandWorkTitle, strings.swAutoExpandWorkSub, s.autoExpandWorking) { v ->
                     vm.updateSettings { it.copy(autoExpandWorking = v) }
                 }
-                SwitchRow("Auto-Expand <run> Output", "Keep command terminal output expanded by default", s.autoExpandRunOutput) { v ->
+                SwitchRow(strings.swAutoExpandRunTitle, strings.swAutoExpandRunSub, s.autoExpandRunOutput) { v ->
                     vm.updateSettings { it.copy(autoExpandRunOutput = v) }
                 }
-                SwitchRow("Keep Screen On While Running", "Prevent tablet sleep during long autonomous runs", s.keepScreenOnWhileRunning) { v ->
+                SwitchRow(strings.swKeepScreenOnTitle, strings.swKeepScreenOnSub, s.keepScreenOnWhileRunning) { v ->
                     vm.updateSettings { it.copy(keepScreenOnWhileRunning = v) }
                 }
             }
         }
 
         SettingsCategory.INPUT_INTERACTION -> {
-            SettingsCard(title = "Composer & Hardware Keyboard", icon = Icons.Rounded.Keyboard) {
-                SwitchRow("Enter Sends on Hardware Keyboard", "Press Enter to send (Shift+Enter for newline) on tablet keyboards", s.enterKeySendsOnHardwareKeyboard) { v ->
+            SettingsCard(title = strings.cardInputKeyboard, icon = Icons.Rounded.Keyboard) {
+                SwitchRow(strings.swEnterSendsTitle, strings.swEnterSendsSub, s.enterKeySendsOnHardwareKeyboard) { v ->
                     vm.updateSettings { it.copy(enterKeySendsOnHardwareKeyboard = v) }
                 }
-                SwitchRow("Enable Mid-Run Injection / Steering", "Typing while agent runs turns Stop into Send to inject instructions", s.enableMidRunInjection) { v ->
+                SwitchRow(strings.swMidRunInjectTitle, strings.swMidRunInjectSub, s.enableMidRunInjection) { v ->
                     vm.updateSettings { it.copy(enableMidRunInjection = v) }
                 }
-                SwitchRow("Auto-Scroll While Streaming", "Keep conversation pinned to the latest streaming tokens", s.autoScrollWhileStreaming) { v ->
+                SwitchRow(strings.swAutoScrollTitle, strings.swAutoScrollSub, s.autoScrollWhileStreaming) { v ->
                     vm.updateSettings { it.copy(autoScrollWhileStreaming = v) }
                 }
-                SwitchRow("Haptic Feedback", "Subtle tactile feedback on actions and approvals", s.hapticFeedbackEnabled) { v ->
+                SwitchRow(strings.swHapticTitle, strings.swHapticSub, s.hapticFeedbackEnabled) { v ->
                     vm.updateSettings { it.copy(hapticFeedbackEnabled = v) }
                 }
-                SliderRow("HTML <ask> Card Max Height", s.askWebViewMaxHeightDp.toFloat(), 200f..640f, "${s.askWebViewMaxHeightDp}dp") { v ->
+                SliderRow(strings.labelAskMaxHeight, s.askWebViewMaxHeightDp.toFloat(), 200f..640f, "${s.askWebViewMaxHeightDp}dp") { v ->
                     vm.updateSettings { it.copy(askWebViewMaxHeightDp = v.roundToInt()) }
                 }
             }
         }
 
         SettingsCategory.NOTIFICATIONS -> {
-            SettingsCard(title = "Agent Alerts & Feedback", icon = Icons.Rounded.NotificationsActive) {
-                SwitchRow("Notify on Task Completion", "Alert when a multi-step agent run emits <done>", s.notifyOnTaskComplete) { v ->
+            SettingsCard(title = strings.cardNotifications, icon = Icons.Rounded.NotificationsActive) {
+                SwitchRow(strings.swNotifyCompleteTitle, strings.swNotifyCompleteSub, s.notifyOnTaskComplete) { v ->
                     vm.updateSettings { it.copy(notifyOnTaskComplete = v) }
                 }
-                SwitchRow("Notify on Approval or <ask>", "Alert when the agent pauses waiting for your review or HTML reply", s.notifyOnApprovalNeeded) { v ->
+                SwitchRow(strings.swNotifyApprovalTitle, strings.swNotifyApprovalSub, s.notifyOnApprovalNeeded) { v ->
                     vm.updateSettings { it.copy(notifyOnApprovalNeeded = v) }
                 }
-                SwitchRow("Subtle Completion Vibration", "Short pulse when background execution finishes", s.subtleCompletionVibration) { v ->
+                SwitchRow(strings.swCompletionVibTitle, strings.swCompletionVibSub, s.subtleCompletionVibration) { v ->
                     vm.updateSettings { it.copy(subtleCompletionVibration = v) }
                 }
             }
         }
 
         SettingsCategory.SECURITY_PRIVACY -> {
-            SettingsCard(title = "App Privacy & Secret Protection", icon = Icons.Rounded.Security) {
-                SwitchRow("Redact Secrets from Command Output", "Mask API keys, GitHub PATs, and Bearer tokens before feeding stdout back to LLM", s.redactSecretsFromToolOutput) { v ->
+            SettingsCard(title = strings.cardSecurity, icon = Icons.Rounded.Security) {
+                SwitchRow(strings.swRedactSecretsTitle, strings.swRedactSecretsSub, s.redactSecretsFromToolOutput) { v ->
                     vm.updateSettings { it.copy(redactSecretsFromToolOutput = v) }
                 }
-                SwitchRow("Block Screenshots & Recents Preview", "Enforce Android FLAG_SECURE across the app window", s.secureScreenFlag) { v ->
+                SwitchRow(strings.swSecureScreenTitle, strings.swSecureScreenSub, s.secureScreenFlag) { v ->
                     vm.updateSettings { it.copy(secureScreenFlag = v) }
                 }
-                SwitchRow("Ephemeral / Incognito Sessions by Default", "Keep conversations in memory only without writing to private disk", s.ephemeralSessionsByDefault) { v ->
+                SwitchRow(strings.swEphemeralTitle, strings.swEphemeralSub, s.ephemeralSessionsByDefault) { v ->
                     vm.updateSettings { it.copy(ephemeralSessionsByDefault = v) }
                 }
             }
         }
 
         SettingsCategory.LANGUAGE -> {
-            SettingsCard(title = "Interface Language", icon = Icons.Rounded.Translate) {
+            SettingsCard(title = strings.cardInterfaceLang, icon = Icons.Rounded.Translate) {
                 AppLanguage.entries.forEach { lang ->
                     val active = s.language == lang
                     Row(
@@ -953,8 +1012,8 @@ private fun SettingsCategoryContent(
                 }
             }
 
-            SettingsCard(title = "Agent Language & Time Format", icon = Icons.Rounded.RecordVoiceOver) {
-                listOf("auto" to "Auto (Match User)", "zh-TW" to "繁體中文", "zh-CN" to "简体中文", "en" to "English").forEach { (code, label) ->
+            SettingsCard(title = strings.cardAgentLang, icon = Icons.Rounded.RecordVoiceOver) {
+                listOf("auto" to strings.langAutoMatch, "zh-TW" to "繁體中文", "zh-CN" to "简体中文", "en" to "English").forEach { (code, label) ->
                     val active = s.agentResponseLanguage == code
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -974,17 +1033,17 @@ private fun SettingsCategoryContent(
                     Spacer(Modifier.height(6.dp))
                 }
                 Spacer(Modifier.height(6.dp))
-                SwitchRow("Use 24-Hour Clock", "Format session timestamps in 24-hour notation", s.use24HourClock) { v ->
+                SwitchRow(strings.sw24hClockTitle, strings.sw24hClockSub, s.use24HourClock) { v ->
                     vm.updateSettings { it.copy(use24HourClock = v) }
                 }
             }
         }
 
         SettingsCategory.BACKUP_STORAGE -> {
-            SettingsCard(title = "Private App Storage & Sessions", icon = Icons.Rounded.Storage) {
+            SettingsCard(title = strings.cardPrivateStorage, icon = Icons.Rounded.Storage) {
                 val kb = vm.totalSessionsStorageBytes() / 1024.0
                 Text(
-                    text = "Saved Sessions: ${state.sessionSummaries.size} (${"%.1f".format(kb)} KB in private storage)",
+                    text = strings.labelSavedSessionsFmt.format(state.sessionSummaries.size, kb),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -992,47 +1051,47 @@ private fun SettingsCategoryContent(
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     MonoFilledButton(
                         icon = Icons.Rounded.ContentCopy,
-                        label = "Copy Sessions JSON",
+                        label = strings.btnCopySessionsJson,
                         secondary = true,
-                        onClick = { onCopyText("Sessions JSON copied", vm.exportAllSessionsJson()) }
+                        onClick = { onCopyText(strings.toastSessionsCopied, vm.exportAllSessionsJson()) }
                     )
                     MonoFilledButton(
                         icon = Icons.Rounded.DeleteSweep,
-                        label = "Clear All History",
+                        label = strings.btnClearAllHistory,
                         secondary = true,
                         onClick = onRequestClearHistory
                     )
                 }
             }
 
-            SettingsCard(title = "Configuration Backup & Restore", icon = Icons.Rounded.SettingsBackupRestore) {
+            SettingsCard(title = strings.cardBackupRestore, icon = Icons.Rounded.SettingsBackupRestore) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     MonoFilledButton(
                         icon = Icons.Rounded.FileDownload,
-                        label = "Export Config (No Keys)",
+                        label = strings.btnExportConfigNoKeys,
                         secondary = true,
-                        onClick = { onCopyText("Sanitized config copied", vm.exportConfigJson(includeSecrets = false)) }
+                        onClick = { onCopyText(strings.toastConfigCopied, vm.exportConfigJson(includeSecrets = false)) }
                     )
                     MonoFilledButton(
                         icon = Icons.Rounded.FileUpload,
-                        label = "Import Config JSON",
+                        label = strings.btnImportConfigJson,
                         secondary = true,
                         onClick = onOpenImportDialog
                     )
                 }
             }
 
-            SettingsCard(title = "Onboarding & Factory Reset", icon = Icons.Rounded.RestartAlt) {
+            SettingsCard(title = strings.cardOnboardingReset, icon = Icons.Rounded.RestartAlt) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     MonoFilledButton(
                         icon = Icons.Rounded.Explore,
-                        label = "Re-run Onboarding Wizard",
+                        label = strings.btnRerunOnboarding,
                         secondary = true,
                         onClick = { vm.reopenOnboarding() }
                     )
                     MonoFilledButton(
                         icon = Icons.Rounded.Restore,
-                        label = "Reset All Settings",
+                        label = strings.btnResetAllSettings,
                         secondary = true,
                         onClick = { vm.resetAllSettings() }
                     )
@@ -1041,20 +1100,20 @@ private fun SettingsCategoryContent(
         }
 
         SettingsCategory.DEVELOPER -> {
-            SettingsCard(title = "Harness Diagnostics & Debugging", icon = Icons.Rounded.BugReport) {
-                SwitchRow("Show Raw XML Tag Debug View", "Display raw protocol tag boundaries for debugging custom prompts", s.debugShowRawXmlBlocks) { v ->
+            SettingsCard(title = strings.cardDevDiag, icon = Icons.Rounded.BugReport) {
+                SwitchRow(strings.swRawXmlTitle, strings.swRawXmlSub, s.debugShowRawXmlBlocks) { v ->
                     vm.updateSettings { it.copy(debugShowRawXmlBlocks = v) }
                 }
-                SwitchRow("Show Token / Character Estimate", "Display approximate context size badge", s.showTokenEstimateBadge) { v ->
+                SwitchRow(strings.swTokenEstTitle, strings.swTokenEstSub, s.showTokenEstimateBadge) { v ->
                     vm.updateSettings { it.copy(showTokenEstimateBadge = v) }
                 }
-                SwitchRow("Verbose SSE Stream Logging", "Log raw streaming chunks to Android Logcat", s.verboseSseLogging) { v ->
+                SwitchRow(strings.swVerboseSseTitle, strings.swVerboseSseSub, s.verboseSseLogging) { v ->
                     vm.updateSettings { it.copy(verboseSseLogging = v) }
                 }
                 Spacer(Modifier.height(10.dp))
                 MonoFilledButton(
                     icon = Icons.Rounded.Preview,
-                    label = "Inspect Live System Prompt",
+                    label = strings.btnInspectPrompt,
                     secondary = true,
                     onClick = onOpenPromptPreview
                 )
@@ -1062,11 +1121,11 @@ private fun SettingsCategoryContent(
         }
 
         SettingsCategory.ABOUT -> {
-            SettingsCard(title = "Wusper Code", icon = Icons.Rounded.Terminal) {
+            SettingsCard(title = strings.appName, icon = Icons.Rounded.Terminal) {
                 WusperLogoImage(modifier = Modifier.height(44.dp))
                 Spacer(Modifier.height(10.dp))
                 Text(
-                    "Version ${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE}) · MIT Open Source",
+                    strings.labelVersionMeta.format(BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE),
                     style = MaterialTheme.typography.titleSmall
                 )
                 Spacer(Modifier.height(4.dp))
@@ -1077,15 +1136,15 @@ private fun SettingsCategoryContent(
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "Release Signing: Fixed PKCS12 Keystore (wusper-code-release)",
+                    strings.labelReleaseSigning,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(Modifier.height(12.dp))
-                Text("Supported Agent Streaming Tags:", style = MaterialTheme.typography.labelLarge)
+                Text(strings.labelSupportedTags, style = MaterialTheme.typography.labelLarge)
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "<thinking>, <working>, <reply>, <run>, <subagent>, <ask> (HTML WebView), <read>, <write>, <edit>, <fetch>, <tool>, <done> (discarded termination signal)",
+                    strings.supportedTagsDesc,
                     style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

@@ -150,7 +150,7 @@ fun AskWebViewCard(
                     decorationBox = { inner ->
                         if (fallbackReply.isEmpty()) {
                             Text(
-                                text = "Or type a direct answer...",
+                                text = strings.askFallbackPlaceholder,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

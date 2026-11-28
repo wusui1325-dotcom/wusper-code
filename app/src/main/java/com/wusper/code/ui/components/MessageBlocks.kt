@@ -15,12 +15,18 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wusper.code.data.i18n.AppStrings
@@ -35,7 +41,7 @@ fun MessageItemView(
     onSubmitAsk: (String, String) -> Unit
 ) {
     when (message.role) {
-        MessageRole.USER -> UserMessageBubble(message)
+        MessageRole.USER -> UserMessageBubble(message, strings)
         MessageRole.ASSISTANT -> AssistantMessageBlocks(
             message = message,
             strings = strings,
@@ -43,14 +49,12 @@ fun MessageItemView(
             onApproveBlock = onApproveBlock,
             onSubmitAsk = onSubmitAsk
         )
-        MessageRole.SYSTEM_TOOL -> {
-            // Internal tool feedback injected into LLM context — kept hidden from main chat stream
-        }
+        MessageRole.SYSTEM_TOOL -> Unit
     }
 }
 
 @Composable
-private fun UserMessageBubble(message: ChatMessage) {
+private fun UserMessageBubble(message: ChatMessage, strings: AppStrings) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -77,7 +81,7 @@ private fun UserMessageBubble(message: ChatMessage) {
                     )
                     Spacer(Modifier.width(4.dp))
                     Text(
-                        text = "Injected",
+                        text = strings.injectedBadge,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.75f)
                     )
@@ -189,16 +193,16 @@ private fun AssistantMessageBlocks(
 
                 BlockType.READ, BlockType.WRITE, BlockType.EDIT, BlockType.FETCH, BlockType.TOOL -> {
                     val (icon, title, sub) = when (block.type) {
-                        BlockType.READ -> Triple(Icons.Rounded.Description, "Read", block.attributes["path"].orEmpty().ifBlank { block.content })
-                        BlockType.WRITE -> Triple(Icons.Rounded.EditNote, "Write", block.attributes["path"].orEmpty())
-                        BlockType.EDIT -> Triple(Icons.Rounded.Difference, "Edit", block.attributes["path"].orEmpty())
-                        BlockType.FETCH -> Triple(Icons.Rounded.Public, "Fetch", block.content)
+                        BlockType.READ -> Triple(Icons.Rounded.Description, strings.actionRead, block.attributes["path"].orEmpty().ifBlank { block.content })
+                        BlockType.WRITE -> Triple(Icons.Rounded.EditNote, strings.actionWrite, block.attributes["path"].orEmpty())
+                        BlockType.EDIT -> Triple(Icons.Rounded.Difference, strings.actionEdit, block.attributes["path"].orEmpty())
+                        BlockType.FETCH -> Triple(Icons.Rounded.Public, strings.actionFetch, block.content)
                         BlockType.TOOL -> Triple(
                             Icons.Rounded.Extension,
-                            block.attributes["name"].orEmpty().ifBlank { "Tool" },
+                            block.attributes["name"].orEmpty().ifBlank { strings.actionTool },
                             block.attributes["action"].orEmpty()
                         )
-                        else -> Triple(Icons.Rounded.Build, "Action", "")
+                        else -> Triple(Icons.Rounded.Build, strings.actionGeneric, "")
                     }
                     ActionTerminalBlock(
                         block = block,
@@ -212,14 +216,16 @@ private fun AssistantMessageBlocks(
                     )
                 }
 
-                BlockType.DONE -> {
-                    // Destroyed & never rendered
-                }
+                BlockType.DONE -> Unit
             }
         }
     }
 }
 
+/**
+ * Collapsible <thinking> / <working> trace card.
+ * Clicking ANYWHERE on the card toggles expand/collapse!
+ */
 @Composable
 private fun CollapsibleTraceBlock(
     icon: ImageVector,
@@ -230,18 +236,19 @@ private fun CollapsibleTraceBlock(
     codeFontSizeSp: Float
 ) {
     var expanded by remember(defaultExpanded) { mutableStateOf(defaultExpanded) }
+    val clipboard = LocalClipboardManager.current
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
             .background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .clickable { expanded = !expanded }
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable { expanded = !expanded }
                 .padding(horizontal = 12.dp, vertical = 9.dp)
         ) {
             Icon(
@@ -265,6 +272,17 @@ private fun CollapsibleTraceBlock(
                 )
             }
             Spacer(Modifier.weight(1f))
+            if (expanded && content.isNotBlank()) {
+                Icon(
+                    imageVector = Icons.Rounded.ContentCopy,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                    modifier = Modifier
+                        .size(15.dp)
+                        .clickable { clipboard.setText(AnnotatedString(content)) }
+                )
+                Spacer(Modifier.width(10.dp))
+            }
             Icon(
                 imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
                 contentDescription = null,
@@ -273,24 +291,27 @@ private fun CollapsibleTraceBlock(
             )
         }
         AnimatedVisibility(visible = expanded) {
-            SelectionContainer {
-                Text(
-                    text = content,
-                    style = MaterialTheme.typography.bodySmall.copy(
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = (codeFontSizeSp - 1f).coerceAtLeast(10f).sp,
-                        lineHeight = (codeFontSizeSp + 5f).sp
-                    ),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 12.dp, end = 12.dp, bottom = 12.dp)
-                )
-            }
+            Text(
+                text = content,
+                style = MaterialTheme.typography.bodySmall.copy(
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = (codeFontSizeSp - 1f).coerceAtLeast(10f).sp,
+                    lineHeight = (codeFontSizeSp + 5f).sp
+                ),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 12.dp, end = 12.dp, bottom = 12.dp)
+            )
         }
     }
 }
 
+/**
+ * Full native Jetpack Compose Markdown renderer for <reply> blocks:
+ * Headings (#/##/###), bold, italic, inline code, strikethrough, bullet/numbered lists,
+ * blockquotes, horizontal dividers, and fenced code blocks with copy icon.
+ */
 @Composable
 private fun ReplyMarkdownBlock(
     content: String,
@@ -299,6 +320,9 @@ private fun ReplyMarkdownBlock(
 ) {
     val clipboard = LocalClipboardManager.current
     val segments = remember(content) { splitCodeFences(content) }
+    val inlineCodeBg = MaterialTheme.colorScheme.surfaceContainerHigh
+    val onSurface = MaterialTheme.colorScheme.onSurface
+    val onSurfaceVar = MaterialTheme.colorScheme.onSurfaceVariant
 
     Column(
         modifier = Modifier
@@ -306,7 +330,7 @@ private fun ReplyMarkdownBlock(
             .padding(horizontal = 4.dp, vertical = 2.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        segments.forEachIndexed { idx, seg ->
+        segments.forEachIndexed { segIdx, seg ->
             if (seg.isCode) {
                 Column(
                     modifier = Modifier
@@ -324,20 +348,20 @@ private fun ReplyMarkdownBlock(
                         Icon(
                             imageVector = Icons.Rounded.Code,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            tint = onSurfaceVar,
                             modifier = Modifier.size(14.dp)
                         )
                         Spacer(Modifier.width(6.dp))
                         Text(
                             text = seg.lang.ifBlank { "code" },
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = onSurfaceVar,
                             modifier = Modifier.weight(1f)
                         )
                         Icon(
                             imageVector = Icons.Rounded.ContentCopy,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            tint = onSurfaceVar,
                             modifier = Modifier
                                 .size(15.dp)
                                 .clickable { clipboard.setText(AnnotatedString(seg.text)) }
@@ -351,7 +375,7 @@ private fun ReplyMarkdownBlock(
                                 fontSize = codeFontSizeSp.sp,
                                 lineHeight = (codeFontSizeSp + 6f).sp
                             ),
-                            color = MaterialTheme.colorScheme.onSurface,
+                            color = onSurface,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .horizontalScroll(rememberScrollState())
@@ -360,16 +384,160 @@ private fun ReplyMarkdownBlock(
                     }
                 }
             } else {
-                val suffix = if (isStreaming && idx == segments.lastIndex) " ▍" else ""
+                val lines = seg.text.lines()
                 SelectionContainer {
-                    Text(
-                        text = seg.text + suffix,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        lines.forEachIndexed { lineIdx, rawLine ->
+                            val isLastOverall = isStreaming && segIdx == segments.lastIndex && lineIdx == lines.lastIndex
+                            val cursor = if (isLastOverall) " ▍" else ""
+                            val trimmed = rawLine.trim()
+                            when {
+                                trimmed.isEmpty() -> Spacer(Modifier.height(2.dp))
+                                trimmed == "---" || trimmed == "***" -> {
+                                    HorizontalDivider(
+                                        color = MaterialTheme.colorScheme.outlineVariant,
+                                        modifier = Modifier.padding(vertical = 4.dp)
+                                    )
+                                }
+                                trimmed.startsWith("### ") -> {
+                                    Text(
+                                        text = parseInlineMarkdown(trimmed.removePrefix("### ") + cursor, inlineCodeBg, onSurface),
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = onSurface,
+                                        modifier = Modifier.padding(top = 4.dp)
+                                    )
+                                }
+                                trimmed.startsWith("## ") -> {
+                                    Text(
+                                        text = parseInlineMarkdown(trimmed.removePrefix("## ") + cursor, inlineCodeBg, onSurface),
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = onSurface,
+                                        modifier = Modifier.padding(top = 6.dp)
+                                    )
+                                }
+                                trimmed.startsWith("# ") -> {
+                                    Text(
+                                        text = parseInlineMarkdown(trimmed.removePrefix("# ") + cursor, inlineCodeBg, onSurface),
+                                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = onSurface,
+                                        modifier = Modifier.padding(top = 8.dp)
+                                    )
+                                }
+                                trimmed.startsWith("> ") -> {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .width(3.dp)
+                                                .heightIn(min = 18.dp)
+                                                .background(onSurfaceVar)
+                                        )
+                                        Spacer(Modifier.width(10.dp))
+                                        Text(
+                                            text = parseInlineMarkdown(trimmed.removePrefix("> ") + cursor, inlineCodeBg, onSurfaceVar),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = onSurfaceVar
+                                        )
+                                    }
+                                }
+                                trimmed.startsWith("- ") || trimmed.startsWith("* ") -> {
+                                    Row(modifier = Modifier.padding(start = 6.dp)) {
+                                        Text("•  ", style = MaterialTheme.typography.bodyLarge, color = onSurfaceVar)
+                                        Text(
+                                            text = parseInlineMarkdown(trimmed.drop(2) + cursor, inlineCodeBg, onSurface),
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            color = onSurface,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                }
+                                Regex("""^\d+\.\s+""").containsMatchIn(trimmed) -> {
+                                    val dotIdx = trimmed.indexOf('.')
+                                    val num = trimmed.substring(0, dotIdx + 1)
+                                    val rest = trimmed.substring(dotIdx + 1).trimStart()
+                                    Row(modifier = Modifier.padding(start = 6.dp)) {
+                                        Text("$num ", style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium), color = onSurfaceVar)
+                                        Text(
+                                            text = parseInlineMarkdown(rest + cursor, inlineCodeBg, onSurface),
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            color = onSurface,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                }
+                                else -> {
+                                    Text(
+                                        text = parseInlineMarkdown(rawLine + cursor, inlineCodeBg, onSurface),
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = onSurface
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
+    }
+}
+
+private fun parseInlineMarkdown(
+    text: String,
+    inlineCodeBg: Color,
+    defaultColor: Color
+): AnnotatedString = buildAnnotatedString {
+    val tokenRegex = Regex("""(\*\*[^*]+\*\*|`[^`]+`|~~[^~]+~~|\*[^*]+\*|\[([^\]]+)\]\(([^)]+)\))""")
+    var lastIdx = 0
+    for (match in tokenRegex.findAll(text)) {
+        if (match.range.first > lastIdx) {
+            append(text.substring(lastIdx, match.range.first))
+        }
+        val token = match.value
+        when {
+            token.startsWith("**") && token.endsWith("**") -> {
+                withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = defaultColor)) {
+                    append(token.substring(2, token.length - 2))
+                }
+            }
+            token.startsWith("`") && token.endsWith("`") -> {
+                withStyle(
+                    SpanStyle(
+                        fontFamily = FontFamily.Monospace,
+                        background = inlineCodeBg,
+                        color = defaultColor,
+                        fontSize = 13.sp
+                    )
+                ) {
+                    append(" ${token.substring(1, token.length - 1)} ")
+                }
+            }
+            token.startsWith("~~") && token.endsWith("~~") -> {
+                withStyle(SpanStyle(textDecoration = TextDecoration.LineThrough)) {
+                    append(token.substring(2, token.length - 2))
+                }
+            }
+            token.startsWith("*") && token.endsWith("*") -> {
+                withStyle(SpanStyle(fontStyle = FontStyle.Italic)) {
+                    append(token.substring(1, token.length - 1))
+                }
+            }
+            token.startsWith("[") -> {
+                val label = match.groupValues[2]
+                withStyle(SpanStyle(textDecoration = TextDecoration.Underline, fontWeight = FontWeight.Medium)) {
+                    append(label)
+                }
+            }
+            else -> append(token)
+        }
+        lastIdx = match.range.last + 1
+    }
+    if (lastIdx < text.length) {
+        append(text.substring(lastIdx))
     }
 }
 
@@ -540,12 +708,12 @@ private fun SubagentBlockCard(
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
             .background(MaterialTheme.colorScheme.surfaceContainer)
+            .clickable { expanded = !expanded }
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable { expanded = !expanded }
                 .padding(horizontal = 12.dp, vertical = 10.dp)
         ) {
             Icon(

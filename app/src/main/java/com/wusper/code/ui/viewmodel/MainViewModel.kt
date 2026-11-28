@@ -3,6 +3,7 @@ package com.wusper.code.ui.viewmodel
 import android.app.Application
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Environment
 import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
@@ -81,6 +82,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         refreshEnvDiagnostics()
     }
 
+    fun hasAllFilesAccess(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Environment.isExternalStorageManager()
+        } else {
+            true
+        }
+    }
+
     fun updateSettings(transform: (AppSettings) -> AppSettings) {
         _uiState.update { state ->
             val updated = transform(state.settings)
@@ -115,13 +124,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(statusBanner = null) }
     }
 
+    /**
+     * Persists the currently active session to disk if it has messages and ephemeral mode is off.
+     */
+    private fun persistActiveSessionNow() {
+        val state = _uiState.value
+        if (state.settings.ephemeralSessionsByDefault) return
+        val session = state.activeSession
+        if (session.messages.isNotEmpty()) {
+            val saved = session.copy(updatedAtMs = System.currentTimeMillis())
+            sessionStore.saveSession(saved)
+            _uiState.update { it.copy(sessionSummaries = sessionStore.listSummaries()) }
+        }
+    }
+
     fun createNewSession() {
+        // Save current session BEFORE stopping and switching so in-progress history is never lost!
+        persistActiveSessionNow()
         stopAgent()
         val ws = resolveWorkspaceDir(_uiState.value.settings).absolutePath
         val fresh = ChatSession(workspacePathSnapshot = ws)
         _uiState.update {
             it.copy(
                 activeSession = fresh,
+                sessionSummaries = sessionStore.listSummaries(),
                 pendingAttachments = emptyList(),
                 inputText = "",
                 screen = AppScreen.WORKSPACE,
@@ -131,11 +157,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openSession(id: String) {
+        if (id == _uiState.value.activeSession.id) {
+            _uiState.update { it.copy(sidebarOpen = false, screen = AppScreen.WORKSPACE) }
+            return
+        }
+        persistActiveSessionNow()
         stopAgent()
         val loaded = sessionStore.loadSession(id) ?: return
         _uiState.update {
             it.copy(
                 activeSession = loaded,
+                sessionSummaries = sessionStore.listSummaries(),
                 screen = AppScreen.WORKSPACE,
                 sidebarOpen = false
             )
@@ -225,7 +257,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun resolveWorkspaceDir(settings: AppSettings = _uiState.value.settings): File {
         if (settings.workspaceMode == WorkspaceMode.DEVICE_STORAGE && settings.customWorkspaceDisplayPath.isNotBlank()) {
             val candidate = File(settings.customWorkspaceDisplayPath)
-            if (candidate.exists() && candidate.isDirectory && candidate.canRead()) {
+            // Verify both read AND write access so Linux shell doesn't hit Android 11+ media_rw 2770 permission denied
+            if (candidate.exists() && candidate.isDirectory && candidate.canRead() && candidate.canWrite()) {
                 return candidate
             }
         }
@@ -380,6 +413,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val attachments = state.pendingAttachments
         if (text.isEmpty() && attachments.isEmpty()) return
 
+        // Mid-run injection: immediately render the injected bubble in UI, persist it, AND queue it for the active agent loop!
         if (state.isAgentRunning && state.settings.enableMidRunInjection) {
             val injectedMsg = ChatMessage(
                 role = MessageRole.USER,
@@ -388,8 +422,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 isInjected = true
             )
             agentEngine.enqueueUserInjection(injectedMsg)
+            val updatedSession = state.activeSession.copy(
+                messages = state.activeSession.messages + injectedMsg,
+                updatedAtMs = System.currentTimeMillis()
+            )
+            if (!state.settings.ephemeralSessionsByDefault) {
+                sessionStore.saveSession(updatedSession)
+            }
             _uiState.update {
                 it.copy(
+                    activeSession = updatedSession,
                     inputText = "",
                     pendingAttachments = emptyList()
                 )
@@ -417,6 +459,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             sessionStore.saveSession(updatedSession)
         }
 
+        val runSessionId = updatedSession.id
+
         _uiState.update {
             it.copy(
                 activeSession = updatedSession,
@@ -435,14 +479,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     settingsProvider = { _uiState.value.settings },
                     workspaceDir = wsDir,
                     onHistoryUpdated = { newHistory ->
-                        val latestSession = _uiState.value.activeSession.copy(
-                            messages = newHistory,
-                            updatedAtMs = System.currentTimeMillis()
-                        )
-                        _uiState.update { it.copy(activeSession = latestSession) }
+                        if (_uiState.value.activeSession.id == runSessionId) {
+                            val latestSession = _uiState.value.activeSession.copy(
+                                messages = newHistory,
+                                updatedAtMs = System.currentTimeMillis()
+                            )
+                            _uiState.update { it.copy(activeSession = latestSession) }
+                        }
+                    },
+                    onPersistCheckpoint = { checkpointHistory ->
+                        if (!_uiState.value.settings.ephemeralSessionsByDefault) {
+                            val toSave = updatedSession.copy(
+                                messages = checkpointHistory,
+                                updatedAtMs = System.currentTimeMillis()
+                            )
+                            sessionStore.saveSession(toSave)
+                            _uiState.update { it.copy(sessionSummaries = sessionStore.listSummaries()) }
+                        }
                     }
                 )
-                val saved = _uiState.value.activeSession.copy(
+                val saved = updatedSession.copy(
                     messages = finalHistory,
                     updatedAtMs = System.currentTimeMillis()
                 )
@@ -451,16 +507,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 _uiState.update {
                     it.copy(
-                        activeSession = saved,
+                        activeSession = if (it.activeSession.id == runSessionId) saved else it.activeSession,
                         sessionSummaries = sessionStore.listSummaries(),
                         isAgentRunning = false
                     )
                 }
             } catch (_: CancellationException) {
-                val saved = _uiState.value.activeSession.copy(updatedAtMs = System.currentTimeMillis())
-                if (!_uiState.value.settings.ephemeralSessionsByDefault) {
-                    withContext(Dispatchers.IO) { sessionStore.saveSession(saved) }
-                }
+                persistActiveSessionNow()
                 _uiState.update {
                     it.copy(
                         isAgentRunning = false,
@@ -468,6 +521,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
             } catch (e: Exception) {
+                persistActiveSessionNow()
                 _uiState.update {
                     it.copy(
                         isAgentRunning = false,
@@ -479,6 +533,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun stopAgent() {
+        persistActiveSessionNow()
         agentEngine.cancelAllPending()
         activeAgentJob?.cancel()
         activeAgentJob = null

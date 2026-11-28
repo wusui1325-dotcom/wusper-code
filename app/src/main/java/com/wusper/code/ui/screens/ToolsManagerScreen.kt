@@ -17,7 +17,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import com.wusper.code.data.i18n.AppStrings
 import com.wusper.code.data.i18n.Localization
+import com.wusper.code.data.model.AppLanguage
 import com.wusper.code.data.model.ToolCategory
 import com.wusper.code.data.model.ToolConfig
 import com.wusper.code.ui.onboarding.MonoFilledButton
@@ -32,7 +34,8 @@ fun ToolsManagerScreen(
     state: MainUiState
 ) {
     val settings = state.settings
-    val strings = Localization.of(settings.language)
+    val lang = settings.language
+    val strings = Localization.of(lang)
     var editingTool by remember { mutableStateOf<ToolConfig?>(null) }
 
     val builtins = remember(settings.tools) { settings.tools.filter { it.category == ToolCategory.BUILTIN } }
@@ -45,7 +48,6 @@ fun ToolsManagerScreen(
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
-        // Top Header Bar
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
@@ -107,6 +109,8 @@ fun ToolsManagerScreen(
             items(builtins, key = { it.id }) { tool ->
                 ToolRowCard(
                     tool = tool,
+                    lang = lang,
+                    strings = strings,
                     onToggle = { enabled -> vm.updateTool(tool.copy(enabled = enabled)) },
                     onConfigure = null
                 )
@@ -124,6 +128,8 @@ fun ToolsManagerScreen(
             items(externals, key = { it.id }) { tool ->
                 ToolRowCard(
                     tool = tool,
+                    lang = lang,
+                    strings = strings,
                     onToggle = { enabled -> vm.updateTool(tool.copy(enabled = enabled)) },
                     onConfigure = { editingTool = tool }
                 )
@@ -134,6 +140,8 @@ fun ToolsManagerScreen(
     editingTool?.let { tool ->
         ToolConfigDialog(
             initial = tool,
+            lang = lang,
+            strings = strings,
             onDismiss = { editingTool = null },
             onSave = { updated ->
                 vm.updateTool(updated)
@@ -152,6 +160,8 @@ fun ToolsManagerScreen(
 @Composable
 private fun ToolRowCard(
     tool: ToolConfig,
+    lang: AppLanguage,
+    strings: AppStrings,
     onToggle: (Boolean) -> Unit,
     onConfigure: (() -> Unit)?
 ) {
@@ -181,7 +191,7 @@ private fun ToolRowCard(
         Spacer(Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(tool.name, style = MaterialTheme.typography.titleSmall)
+                Text(Localization.toolDisplayName(lang, tool), style = MaterialTheme.typography.titleSmall)
                 if (tool.category != ToolCategory.BUILTIN && tool.apiKeyOrToken.isNotBlank()) {
                     Spacer(Modifier.width(8.dp))
                     Box(
@@ -191,7 +201,7 @@ private fun ToolRowCard(
                             .padding(horizontal = 6.dp, vertical = 2.dp)
                     ) {
                         Text(
-                            text = "Connected",
+                            text = strings.connectedBadge,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onPrimary
                         )
@@ -200,14 +210,14 @@ private fun ToolRowCard(
             }
             Spacer(Modifier.height(2.dp))
             Text(
-                text = tool.description,
+                text = Localization.toolDisplayDesc(lang, tool),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
         if (onConfigure != null) {
             IconButton(onClick = onConfigure) {
-                Icon(Icons.Rounded.Tune, contentDescription = "Configure")
+                Icon(Icons.Rounded.Tune, contentDescription = strings.configure)
             }
         }
         Switch(checked = tool.enabled, onCheckedChange = onToggle)
@@ -217,6 +227,8 @@ private fun ToolRowCard(
 @Composable
 private fun ToolConfigDialog(
     initial: ToolConfig,
+    lang: AppLanguage,
+    strings: AppStrings,
     onDismiss: () -> Unit,
     onSave: (ToolConfig) -> Unit,
     onDelete: (() -> Unit)?
@@ -231,14 +243,19 @@ private fun ToolConfigDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = { Icon(toolIcon(initial), contentDescription = null) },
-        title = { Text(if (initial.name.isBlank()) "Custom Tool / MCP" else initial.name) },
+        title = {
+            Text(
+                if (initial.name.isBlank()) strings.dialogCustomToolTitle
+                else Localization.toolDisplayName(lang, initial)
+            )
+        },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (initial.category == ToolCategory.CUSTOM_HTTP) {
                     TextField(
                         value = name,
                         onValueChange = { name = it },
-                        label = { Text("Tool Name") },
+                        label = { Text(strings.labelToolName) },
                         singleLine = true,
                         colors = monoTextFieldColors(),
                         shape = RoundedCornerShape(12.dp),
@@ -247,7 +264,7 @@ private fun ToolConfigDialog(
                     TextField(
                         value = description,
                         onValueChange = { description = it },
-                        label = { Text("Description for Agent") },
+                        label = { Text(strings.labelToolDesc) },
                         colors = monoTextFieldColors(),
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth()
@@ -256,7 +273,7 @@ private fun ToolConfigDialog(
                 TextField(
                     value = endpoint,
                     onValueChange = { endpoint = it },
-                    label = { Text("Endpoint URL") },
+                    label = { Text(strings.labelToolEndpoint) },
                     singleLine = true,
                     colors = monoTextFieldColors(),
                     shape = RoundedCornerShape(12.dp),
@@ -268,9 +285,9 @@ private fun ToolConfigDialog(
                     label = {
                         Text(
                             when (initial.category) {
-                                ToolCategory.GOOGLE_DRIVE -> "Google Drive OAuth Access Token"
-                                ToolCategory.GITHUB -> "GitHub Personal Access Token (PAT)"
-                                else -> "API Key / Bearer Token"
+                                ToolCategory.GOOGLE_DRIVE -> strings.labelDriveToken
+                                ToolCategory.GITHUB -> strings.labelGithubPat
+                                else -> strings.labelGenericApiKey
                             }
                         )
                     },
@@ -286,9 +303,9 @@ private fun ToolConfigDialog(
                     label = {
                         Text(
                             when (initial.category) {
-                                ToolCategory.GOOGLE_DRIVE -> "Default Folder ID (Optional)"
-                                ToolCategory.GITHUB -> "Default owner/repo (Optional)"
-                                else -> "Auth Header Name (e.g. Authorization)"
+                                ToolCategory.GOOGLE_DRIVE -> strings.labelDriveFolderId
+                                ToolCategory.GITHUB -> strings.labelGithubRepo
+                                else -> strings.labelAuthHeader
                             }
                         )
                     },
@@ -301,7 +318,7 @@ private fun ToolConfigDialog(
                     TextField(
                         value = extra2,
                         onValueChange = { extra2 = it },
-                        label = { Text("HTTP Method (GET / POST)") },
+                        label = { Text(strings.labelHttpMethod) },
                         singleLine = true,
                         colors = monoTextFieldColors(),
                         shape = RoundedCornerShape(12.dp),
@@ -315,8 +332,8 @@ private fun ToolConfigDialog(
                 onClick = {
                     onSave(
                         initial.copy(
-                            name = name.ifBlank { "Custom Tool" },
-                            description = description.ifBlank { "Custom HTTP/MCP integration" },
+                            name = name.ifBlank { strings.dialogCustomToolTitle },
+                            description = description.ifBlank { strings.dialogCustomToolTitle },
                             endpointUrl = endpoint.trim(),
                             apiKeyOrToken = token.trim(),
                             extraParam1 = extra1.trim(),
@@ -324,16 +341,16 @@ private fun ToolConfigDialog(
                         )
                     )
                 }
-            ) { Text("Save") }
+            ) { Text(strings.save) }
         },
         dismissButton = {
             Row {
                 if (onDelete != null) {
                     TextButton(onClick = onDelete) {
-                        Text("Delete", color = MaterialTheme.colorScheme.error)
+                        Text(strings.delete, color = MaterialTheme.colorScheme.error)
                     }
                 }
-                TextButton(onClick = onDismiss) { Text("Cancel") }
+                TextButton(onClick = onDismiss) { Text(strings.cancel) }
             }
         }
     )

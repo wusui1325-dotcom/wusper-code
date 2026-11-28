@@ -21,9 +21,16 @@ enum class ThemeMode {
 @Serializable
 enum class PermissionLevel {
     ALWAYS_REVIEW,   // 一律審查
-    AUTO_REVIEW,     // 自動審查
+    AUTO_REVIEW,     // 自動審查（臨時獨立 AI 審查）
     WORKSPACE_FULL,  // 工作區內全權
     FULL_ACCESS      // 完全權限
+}
+
+@Serializable
+enum class FailureAction {
+    TRY_FIX, // 嘗試解決
+    STOP,    // 停止
+    ASK      // 詢問用戶
 }
 
 @Serializable
@@ -268,8 +275,16 @@ data class AppSettings(
     val workspaceTreeMaxDepth: Int = 3,
     val includeLinuxDiagnosticsInContext: Boolean = true,
 
-    // 3. Agent Harness
+    // 3. Agent Harness & Failure Policies
     val permissionLevel: PermissionLevel = PermissionLevel.AUTO_REVIEW,
+    val autoReviewerModelOverride: String = "",
+    val saveCodeToWorkspaceInsteadOfReply: Boolean = true,
+    val onMissingRuntime: FailureAction = FailureAction.TRY_FIX,
+    val onPermissionDenied: FailureAction = FailureAction.ASK,
+    val onNetworkError: FailureAction = FailureAction.TRY_FIX,
+    val onCommandFailed: FailureAction = FailureAction.TRY_FIX,
+    val onAmbiguousOrRisky: FailureAction = FailureAction.ASK,
+    val onStepLimitApproaching: FailureAction = FailureAction.ASK,
     val maxAgentSteps: Int = 25,
     val autoContinueWithoutDone: Boolean = true,
     val subagentMaxDepth: Int = 2,

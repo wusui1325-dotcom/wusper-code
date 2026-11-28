@@ -18,14 +18,10 @@ import java.util.concurrent.ConcurrentLinkedQueue
 /**
  * Autonomous multi-step Agent Harness for Wusper Code.
  *
- * Features:
  * - Real-time streaming XML tag parsing
- * - Continues automatically until <done> is emitted (or max steps / cancellation)
- * - <done> content is discarded and never rendered
- * - Mid-run user message injection / steering
- * - Permission-gated local Linux shell execution & file ops
- * - Interactive HTML <ask> suspension + user callback
- * - Recursive <subagent> execution with isolated context
+ * - Independent temporary AI Security Reviewer for AUTO_REVIEW permission mode
+ * - Immediate & reliable mid-run user injection / steering (continues even after <done>)
+ * - Continuous checkpoint callback so switching sessions never loses history
  */
 class AgentEngine(
     private val llmClient: LlmClient = LlmClient(),
@@ -57,12 +53,25 @@ class AgentEngine(
         injectedQueue.clear()
     }
 
+    private fun drainInjectionsInto(history: MutableList<ChatMessage>): Boolean {
+        var added = false
+        while (true) {
+            val injected = injectedQueue.poll() ?: break
+            if (history.none { it.id == injected.id }) {
+                history.add(injected)
+            }
+            added = true
+        }
+        return added
+    }
+
     suspend fun runAgentLoop(
         initialHistory: List<ChatMessage>,
         settingsProvider: () -> AppSettings,
         workspaceDir: File,
         depth: Int = 0,
-        onHistoryUpdated: (List<ChatMessage>) -> Unit
+        onHistoryUpdated: (List<ChatMessage>) -> Unit,
+        onPersistCheckpoint: (List<ChatMessage>) -> Unit = {}
     ): List<ChatMessage> {
         val history = initialHistory.toMutableList()
         val initialSettings = settingsProvider()
@@ -72,14 +81,10 @@ class AgentEngine(
         for (step in 1..maxSteps) {
             currentCoroutineContext().ensureActive()
 
-            // Drain any mid-run user injections before calling LLM
-            var drained = false
-            while (true) {
-                val injected = injectedQueue.poll() ?: break
-                history.add(injected)
-                drained = true
+            if (drainInjectionsInto(history)) {
+                onHistoryUpdated(history.toList())
+                onPersistCheckpoint(history.toList())
             }
-            if (drained) onHistoryUpdated(history.toList())
 
             val settings = settingsProvider()
             val systemPrompt = contextBuilder.buildSystemPrompt(
@@ -91,19 +96,17 @@ class AgentEngine(
             val llmMessages = contextBuilder.buildConversationMessages(systemPrompt, history, settings)
 
             val parser = AgentStreamParser()
+            val modelToUse = if (depth > 0 && settings.subagentModelOverride.isNotBlank()) {
+                settings.subagentModelOverride
+            } else settings.selectedModel
+
             val assistantMsg = ChatMessage(
                 role = MessageRole.ASSISTANT,
-                modelUsed = if (depth > 0 && settings.subagentModelOverride.isNotBlank()) {
-                    settings.subagentModelOverride
-                } else settings.selectedModel
+                modelUsed = modelToUse
             )
             history.add(assistantMsg)
             val assistantIndex = history.lastIndex
             onHistoryUpdated(history.toList())
-
-            val modelToUse = if (depth > 0 && settings.subagentModelOverride.isNotBlank()) {
-                settings.subagentModelOverride
-            } else settings.selectedModel
 
             val streamResult = llmClient.streamChat(
                 settings = settings,
@@ -135,14 +138,15 @@ class AgentEngine(
                     blocks = parser.currentBlocks() + errBlock
                 )
                 onHistoryUpdated(history.toList())
+                onPersistCheckpoint(history.toList())
                 break
             }
 
             val parsedBlocks = parser.currentBlocks().toMutableList()
             history[assistantIndex] = history[assistantIndex].copy(blocks = parsedBlocks.toList())
             onHistoryUpdated(history.toList())
+            onPersistCheckpoint(history.toList())
 
-            // Execute actionable blocks in order
             val toolFeedbackParts = mutableListOf<String>()
             var executedAnyAction = false
 
@@ -185,15 +189,16 @@ class AgentEngine(
                         executedAnyAction = true
                         val path = block.attributes["path"].orEmpty()
                         val curSettings = settingsProvider()
-                        val approved = if (curSettings.permissionLevel == PermissionLevel.ALWAYS_REVIEW ||
-                            curSettings.permissionLevel == PermissionLevel.AUTO_REVIEW
-                        ) {
-                            awaitApproval(block) { b ->
-                                parsedBlocks[i] = b
-                                history[assistantIndex] = history[assistantIndex].copy(blocks = parsedBlocks.toList())
-                                onHistoryUpdated(history.toList())
-                            }
-                        } else true
+                        val approved = checkMutationApproval(
+                            block = block,
+                            actionSummary = "WRITE file '$path' (${block.content.length} chars)",
+                            workspaceDir = workspaceDir,
+                            settings = curSettings
+                        ) { b ->
+                            parsedBlocks[i] = b
+                            history[assistantIndex] = history[assistantIndex].copy(blocks = parsedBlocks.toList())
+                            onHistoryUpdated(history.toList())
+                        }
 
                         if (!approved) {
                             parsedBlocks[i] = block.copy(status = BlockStatus.REJECTED, output = "User rejected file write.")
@@ -217,15 +222,16 @@ class AgentEngine(
                         executedAnyAction = true
                         val path = block.attributes["path"].orEmpty()
                         val curSettings = settingsProvider()
-                        val approved = if (curSettings.permissionLevel == PermissionLevel.ALWAYS_REVIEW ||
-                            curSettings.permissionLevel == PermissionLevel.AUTO_REVIEW
-                        ) {
-                            awaitApproval(block) { b ->
-                                parsedBlocks[i] = b
-                                history[assistantIndex] = history[assistantIndex].copy(blocks = parsedBlocks.toList())
-                                onHistoryUpdated(history.toList())
-                            }
-                        } else true
+                        val approved = checkMutationApproval(
+                            block = block,
+                            actionSummary = "EDIT file '$path'",
+                            workspaceDir = workspaceDir,
+                            settings = curSettings
+                        ) { b ->
+                            parsedBlocks[i] = b
+                            history[assistantIndex] = history[assistantIndex].copy(blocks = parsedBlocks.toList())
+                            onHistoryUpdated(history.toList())
+                        }
 
                         if (!approved) {
                             parsedBlocks[i] = block.copy(status = BlockStatus.REJECTED, output = "User rejected edit.")
@@ -340,6 +346,7 @@ class AgentEngine(
                         parsedBlocks[i] = block.copy(status = BlockStatus.AWAITING_APPROVAL)
                         history[assistantIndex] = history[assistantIndex].copy(blocks = parsedBlocks.toList())
                         onHistoryUpdated(history.toList())
+                        onPersistCheckpoint(history.toList())
 
                         val userReply = deferred.await()
                         parsedBlocks[i] = block.copy(
@@ -357,12 +364,10 @@ class AgentEngine(
                 }
             }
 
-            // If <done> was emitted, destroy its content (already discarded by parser) and finish cleanly
-            if (parser.hasDone && injectedQueue.isEmpty()) {
-                break
-            }
+            // Persist after executing all blocks in this turn
+            onPersistCheckpoint(history.toList())
 
-            // Append tool results back into conversation history for the next loop iteration
+            // Append tool results before checking injections / done
             if (toolFeedbackParts.isNotEmpty()) {
                 history.add(
                     ChatMessage(
@@ -371,17 +376,25 @@ class AgentEngine(
                     )
                 )
                 onHistoryUpdated(history.toList())
+                onPersistCheckpoint(history.toList())
+            }
+
+            // If user injected supplemental instructions mid-run, ALWAYS continue so the agent responds & acts on them!
+            if (drainInjectionsInto(history)) {
+                onHistoryUpdated(history.toList())
+                onPersistCheckpoint(history.toList())
                 continue
             }
 
-            // No <done> yet, and no tool action was executed in this turn.
-            // If user injected a message mid-run, continue; otherwise nudge agent to continue or emit <done>.
-            if (injectedQueue.isNotEmpty()) {
+            if (parser.hasDone) {
+                break
+            }
+
+            if (toolFeedbackParts.isNotEmpty()) {
                 continue
             }
-            if (!executedAnyAction) {
-                // Allow agent to continue if it only gave an intermediate <reply>/<working> without <done>,
-                // up to a clean continuation prompt
+
+            if (!executedAnyAction && settingsProvider().autoContinueWithoutDone) {
                 history.add(
                     ChatMessage(
                         role = MessageRole.SYSTEM_TOOL,
@@ -389,10 +402,29 @@ class AgentEngine(
                     )
                 )
                 onHistoryUpdated(history.toList())
+            } else if (!executedAnyAction) {
+                break
             }
         }
 
         return history.toList()
+    }
+
+    private suspend fun checkMutationApproval(
+        block: AgentBlock,
+        actionSummary: String,
+        workspaceDir: File,
+        settings: AppSettings,
+        onUpdate: (AgentBlock) -> Unit
+    ): Boolean = when (settings.permissionLevel) {
+        PermissionLevel.ALWAYS_REVIEW -> awaitApproval(block, null, onUpdate)
+        PermissionLevel.AUTO_REVIEW -> {
+            onUpdate(block.copy(status = BlockStatus.RUNNING, output = "[AI Reviewer] Auditing operation..."))
+            val (approved, reason) = reviewWithIndependentAi(actionSummary, workspaceDir.absolutePath, settings)
+            if (approved) true
+            else awaitApproval(block, "[AI Reviewer] $reason", onUpdate)
+        }
+        PermissionLevel.WORKSPACE_FULL, PermissionLevel.FULL_ACCESS -> true
     }
 
     private suspend fun handleRunBlock(
@@ -402,25 +434,52 @@ class AgentEngine(
         onUpdate: (AgentBlock) -> Unit
     ): AgentBlock {
         val cmd = block.content.trim()
-        val needsApproval = ShellSafetyClassifier.requiresUserApproval(
-            command = cmd,
-            permissionLevel = settings.permissionLevel,
-            whitelistCsv = settings.safeCommandsWhitelist,
-            workspaceDirPath = workspaceDir.absolutePath
-        )
 
-        if (needsApproval) {
-            val approved = awaitApproval(block, onUpdate)
-            if (!approved) {
-                val rejected = block.copy(
-                    status = BlockStatus.REJECTED,
-                    output = "Command execution rejected by user.",
-                    exitCode = 126,
-                    finishedAtMs = System.currentTimeMillis()
-                )
-                onUpdate(rejected)
-                return rejected
+        // Check hard blacklist
+        val blacklist = settings.blockedCommandsBlacklist
+            .split(",")
+            .map { it.trim().lowercase() }
+            .filter { it.isNotEmpty() }
+        if (blacklist.any { cmd.lowercase().contains(it) }) {
+            val blocked = block.copy(
+                status = BlockStatus.REJECTED,
+                output = "Blocked by dangerous commands blacklist.",
+                exitCode = 126,
+                finishedAtMs = System.currentTimeMillis()
+            )
+            onUpdate(blocked)
+            return blocked
+        }
+
+        val approved = when (settings.permissionLevel) {
+            PermissionLevel.ALWAYS_REVIEW -> awaitApproval(block, null, onUpdate)
+            PermissionLevel.AUTO_REVIEW -> {
+                // Spawn a temporary, completely independent AI reviewer to audit this command!
+                onUpdate(block.copy(status = BlockStatus.RUNNING, output = "[AI Reviewer] Auditing command..."))
+                val (aiApproved, reason) = reviewWithIndependentAi("RUN shell command: $cmd", workspaceDir.absolutePath, settings)
+                if (aiApproved) {
+                    true
+                } else {
+                    awaitApproval(block, "[AI Reviewer] $reason", onUpdate)
+                }
             }
+            PermissionLevel.WORKSPACE_FULL -> {
+                if (ShellSafetyClassifier.attemptsWorkspaceEscape(cmd, workspaceDir.absolutePath)) {
+                    awaitApproval(block, "Command references a path outside the workspace.", onUpdate)
+                } else true
+            }
+            PermissionLevel.FULL_ACCESS -> true
+        }
+
+        if (!approved) {
+            val rejected = block.copy(
+                status = BlockStatus.REJECTED,
+                output = "Command execution rejected by user.",
+                exitCode = 126,
+                finishedAtMs = System.currentTimeMillis()
+            )
+            onUpdate(rejected)
+            return rejected
         }
 
         onUpdate(block.copy(status = BlockStatus.RUNNING, output = ""))
@@ -433,9 +492,13 @@ class AgentEngine(
             }
         )
 
+        val finalOutput = if (settings.redactSecretsFromToolOutput) {
+            redactSecrets(result.output)
+        } else result.output
+
         val finalBlock = block.copy(
             status = if (result.exitCode == 0) BlockStatus.COMPLETED else BlockStatus.FAILED,
-            output = result.output,
+            output = finalOutput,
             exitCode = result.exitCode,
             finishedAtMs = System.currentTimeMillis()
         )
@@ -443,13 +506,78 @@ class AgentEngine(
         return finalBlock
     }
 
+    /**
+     * Spawns a temporary, isolated, independent AI reviewer call with zero conversation history
+     * to audit a single command/action for safety before execution.
+     */
+    private suspend fun reviewWithIndependentAi(
+        actionDescription: String,
+        workspacePath: String,
+        settings: AppSettings
+    ): Pair<Boolean, String> {
+        val reviewerSystem = """
+            You are an independent, strict Android/Linux security command auditor.
+            You have NO access to prior chat history and must judge ONLY the single proposed action below.
+            Active workspace: $workspacePath
+            Rules:
+            - Output EXACTLY one line starting with either:
+              APPROVE: <short reason>
+              or
+              REVIEW: <short reason why human approval is needed>
+            - APPROVE safe development, inspection, build, test, or file creation/editing inside the active workspace.
+            - Require REVIEW for destructive deletes (rm -rf), paths escaping the workspace, modifying system files, credential exfiltration, or suspicious piped shell downloads (curl | sh).
+        """.trimIndent()
+
+        val reviewerModel = settings.autoReviewerModelOverride.ifBlank { settings.selectedModel }
+        val reviewerSettings = settings.copy(
+            thinkingEffort = ThinkingEffort.OFF,
+            temperature = 0.0f,
+            maxOutputTokens = 160,
+            requestTimeoutSeconds = 30
+        )
+        val sb = StringBuilder()
+        val res = llmClient.streamChat(
+            settings = reviewerSettings,
+            modelOverride = reviewerModel,
+            messages = listOf(
+                LlmMessage("system", reviewerSystem),
+                LlmMessage("user", actionDescription)
+            ),
+            onReasoningDelta = {},
+            onContentDelta = { sb.append(it) }
+        )
+
+        if (res.isFailure) {
+            return false to "AI Reviewer unavailable (${res.exceptionOrNull()?.message ?: "error"}); manual approval required."
+        }
+        val verdict = sb.toString().trim()
+        return if (verdict.uppercase().startsWith("APPROVE")) {
+            true to verdict.removePrefix("APPROVE:").trim()
+        } else {
+            false to verdict.ifBlank { "Manual review requested." }
+        }
+    }
+
+    private fun redactSecrets(text: String): String {
+        return text
+            .replace(Regex("""ghp_[A-Za-z0-9_]{20,}"""), "[REDACTED_GITHUB_PAT]")
+            .replace(Regex("""sk-[A-Za-z0-9_\-]{20,}"""), "[REDACTED_API_KEY]")
+            .replace(Regex("""(?i)Bearer\s+[A-Za-z0-9._\-]{20,}"""), "Bearer [REDACTED_TOKEN]")
+    }
+
     private suspend fun awaitApproval(
         block: AgentBlock,
+        note: String?,
         onUpdate: (AgentBlock) -> Unit
     ): Boolean {
         val deferred = CompletableDeferred<Boolean>()
         pendingApprovals[block.id] = deferred
-        onUpdate(block.copy(status = BlockStatus.AWAITING_APPROVAL))
+        onUpdate(
+            block.copy(
+                status = BlockStatus.AWAITING_APPROVAL,
+                output = note ?: block.output
+            )
+        )
         return deferred.await()
     }
 }

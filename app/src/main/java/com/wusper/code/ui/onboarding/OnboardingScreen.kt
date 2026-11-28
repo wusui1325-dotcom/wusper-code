@@ -22,7 +22,10 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.wusper.code.data.i18n.Localization
 import com.wusper.code.data.model.*
+import androidx.compose.ui.platform.LocalContext
+import com.wusper.code.ui.components.FailurePoliciesEditor
 import com.wusper.code.ui.components.WusperLogoImage
+import com.wusper.code.ui.components.openAllFilesAccessSettings
 import com.wusper.code.ui.components.permissionIcon
 import com.wusper.code.ui.viewmodel.MainUiState
 import com.wusper.code.ui.viewmodel.MainViewModel
@@ -35,7 +38,8 @@ fun OnboardingScreen(
     val settings = state.settings
     val strings = Localization.of(settings.language)
     var step by remember { mutableIntStateOf(0) }
-    val totalSteps = 5
+    val totalSteps = 6
+    val context = LocalContext.current
     var showKey by remember { mutableStateOf(false) }
 
     val folderPicker = rememberLauncherForActivityResult(
@@ -65,7 +69,6 @@ fun OnboardingScreen(
                 .fillMaxHeight()
                 .padding(horizontal = 28.dp, vertical = 24.dp)
         ) {
-            // Top Brand Logo & Progress Indicator
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth()
@@ -177,7 +180,7 @@ fun OnboardingScreen(
                                             )
                                             Spacer(Modifier.width(8.dp))
                                             Text(
-                                                text = preset.name,
+                                                text = Localization.providerDisplayName(settings.language, preset),
                                                 style = MaterialTheme.typography.labelLarge,
                                                 color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
                                             )
@@ -252,7 +255,7 @@ fun OnboardingScreen(
                                 )
                             } else if (settings.cachedModels.isNotEmpty()) {
                                 Text(
-                                    text = "${strings.connectionOk} (${settings.cachedModels.size} models)",
+                                    text = "${strings.connectionOk} (${settings.cachedModels.size} ${strings.modelsCountUnit})",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -284,11 +287,37 @@ fun OnboardingScreen(
                             onClick = { folderPicker.launch(null) }
                         )
                         if (settings.workspaceMode == WorkspaceMode.DEVICE_STORAGE) {
-                            MonoFilledButton(
-                                icon = Icons.Rounded.CreateNewFolder,
-                                label = strings.onboardPickFolder,
-                                onClick = { folderPicker.launch(null) }
-                            )
+                            val hasAllFiles = vm.hasAllFilesAccess()
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                MonoFilledButton(
+                                    icon = Icons.Rounded.CreateNewFolder,
+                                    label = strings.onboardPickFolder,
+                                    onClick = { folderPicker.launch(null) }
+                                )
+                                if (!hasAllFiles) {
+                                    MonoFilledButton(
+                                        icon = Icons.Rounded.AdminPanelSettings,
+                                        label = when (settings.language) {
+                                            AppLanguage.ZH_TW -> "授權完整檔案存取權"
+                                            AppLanguage.ZH_CN -> "授权完整文件访问权"
+                                            AppLanguage.EN -> "Grant All Files Access"
+                                        },
+                                        secondary = true,
+                                        onClick = { openAllFilesAccessSettings(context) }
+                                    )
+                                }
+                            }
+                            if (!hasAllFiles) {
+                                Text(
+                                    text = when (settings.language) {
+                                        AppLanguage.ZH_TW -> "Android 11+ 需授權「所有檔案存取權」，本地 Linux 環境才能直接讀寫裝置儲存目錄（避免 media_rw 2770 無權錯誤）。"
+                                        AppLanguage.ZH_CN -> "Android 11+ 需授权「所有文件访问权」，本地 Linux 环境才能直接读写设备存储目录（避免 media_rw 2770 无权错误）。"
+                                        AppLanguage.EN -> "Android 11+ requires All Files Access permission so local Linux shell can read/write device storage folders."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            }
                         }
                     }
 
@@ -319,9 +348,9 @@ fun OnboardingScreen(
                             Icon(Icons.Rounded.Public, contentDescription = null, modifier = Modifier.size(20.dp))
                             Spacer(Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
-                                Text("Agent Network Access", style = MaterialTheme.typography.titleSmall)
+                                Text(strings.swNetworkAccessTitle, style = MaterialTheme.typography.titleSmall)
                                 Text(
-                                    "Allow <fetch>, web tools, and networked Linux commands",
+                                    strings.swNetworkAccessSub,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -334,6 +363,30 @@ fun OnboardingScreen(
                     }
 
                     4 -> {
+                        Text(
+                            when (settings.language) {
+                                AppLanguage.ZH_TW -> "遇到此類問題時該怎麼做？"
+                                AppLanguage.ZH_CN -> "遇到此类问题时该怎么做？"
+                                AppLanguage.EN -> "How Should the Agent Handle Blockers?"
+                            },
+                            style = MaterialTheme.typography.headlineMedium
+                        )
+                        Text(
+                            when (settings.language) {
+                                AppLanguage.ZH_TW -> "預先設定代理遇到缺少環境、權限不足、指令失敗或風險操作時的行為策略"
+                                AppLanguage.ZH_CN -> "预先设置代理遇到缺少环境、权限不足、命令失败或风险操作时的行为策略"
+                                AppLanguage.EN -> "Configure default behavior when encountering missing runtimes, permission errors, or risky actions"
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        FailurePoliciesEditor(
+                            settings = settings,
+                            onUpdate = { vm.updateSettings(it) }
+                        )
+                    }
+
+                    5 -> {
                         Text(strings.onboardThemeTitle, style = MaterialTheme.typography.headlineMedium)
                         Text(
                             strings.onboardThemeSubtitle,
@@ -345,11 +398,11 @@ fun OnboardingScreen(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             listOf(
-                                Triple(ThemeMode.LIGHT, "Light", Icons.Rounded.LightMode),
-                                Triple(ThemeMode.DARK, "Dark", Icons.Rounded.DarkMode),
-                                Triple(ThemeMode.AMOLED, "AMOLED", Icons.Rounded.Contrast),
-                                Triple(ThemeMode.SYSTEM, "Auto", Icons.Rounded.BrightnessAuto)
-                            ).forEach { (mode, label, icon) ->
+                                ThemeMode.LIGHT to Icons.Rounded.LightMode,
+                                ThemeMode.DARK to Icons.Rounded.DarkMode,
+                                ThemeMode.AMOLED to Icons.Rounded.Contrast,
+                                ThemeMode.SYSTEM to Icons.Rounded.BrightnessAuto
+                            ).forEach { (mode, icon) ->
                                 val active = settings.themeMode == mode
                                 Column(
                                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -367,7 +420,7 @@ fun OnboardingScreen(
                                     )
                                     Spacer(Modifier.height(6.dp))
                                     Text(
-                                        text = label,
+                                        text = Localization.themeLabel(settings.language, mode),
                                         style = MaterialTheme.typography.labelMedium,
                                         color = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
                                     )
@@ -379,13 +432,13 @@ fun OnboardingScreen(
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             MonoFilledButton(
                                 icon = Icons.Rounded.Wallpaper,
-                                label = "Upload Background Image",
+                                label = strings.uploadBackgroundImage,
                                 onClick = { bgPicker.launch("image/*") }
                             )
                             if (settings.customBackgroundPath.isNotBlank()) {
                                 MonoFilledButton(
                                     icon = Icons.Rounded.HideImage,
-                                    label = "Clear",
+                                    label = strings.clear,
                                     secondary = true,
                                     onClick = { vm.clearCustomBackground() }
                                 )

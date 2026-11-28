@@ -1,19 +1,19 @@
 package com.wusper.code.core.agent
 
 import com.wusper.code.core.llm.LlmMessage
-import com.wusper.code.data.model.AppLanguage
-import com.wusper.code.data.model.AppSettings
-import com.wusper.code.data.model.BlockType
-import com.wusper.code.data.model.ChatMessage
-import com.wusper.code.data.model.MessageRole
-import com.wusper.code.data.model.PermissionLevel
-import com.wusper.code.data.model.ToolCategory
+import com.wusper.code.data.model.*
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 class ContextBuilder {
+
+    private fun policyText(action: FailureAction): String = when (action) {
+        FailureAction.TRY_FIX -> "TRY_FIX (attempt to diagnose, install/adapt, or work around it automatically before giving up)"
+        FailureAction.STOP -> "STOP (halt immediately, explain the exact blocker in <reply>, and emit <done></done>)"
+        FailureAction.ASK -> "ASK (pause and ask the user via <ask> with clear options on how to proceed)"
+    }
 
     fun buildSystemPrompt(
         settings: AppSettings,
@@ -35,7 +35,7 @@ class ContextBuilder {
 
         val permDesc = when (settings.permissionLevel) {
             PermissionLevel.ALWAYS_REVIEW -> "ALWAYS_REVIEW (every Linux command & file write requires explicit user approval)"
-            PermissionLevel.AUTO_REVIEW -> "AUTO_REVIEW (read-only workspace commands run automatically; mutations require approval)"
+            PermissionLevel.AUTO_REVIEW -> "AUTO_REVIEW (an independent temporary AI security reviewer audits each command/write before execution)"
             PermissionLevel.WORKSPACE_FULL -> "WORKSPACE_FULL (full autonomy inside workspace; paths outside workspace are blocked)"
             PermissionLevel.FULL_ACCESS -> "FULL_ACCESS (unrestricted local Linux filesystem & shell access)"
         }
@@ -46,7 +46,9 @@ class ContextBuilder {
                 "- name=\"${t.id}\" (${t.name}): ${t.description}"
             }
 
-        val workspaceTree = snapshotWorkspaceTree(workspaceDir, maxEntries = 60)
+        val workspaceTree = if (settings.includeWorkspaceTreeInContext) {
+            snapshotWorkspaceTree(workspaceDir, maxEntries = 60, maxDepth = settings.workspaceTreeMaxDepth.coerceIn(1, 5))
+        } else "(disabled in settings)"
 
         return buildString {
             appendLine("You are Wusper Code, an autonomous Android-native AI software engineering and systems agent.")
@@ -58,7 +60,7 @@ class ContextBuilder {
             appendLine("You MUST structure EVERY response using the following XML-style tags:")
             appendLine("1. <thinking>...</thinking> : Private step-by-step reasoning (collapsed by default in UI).")
             appendLine("2. <working>...</working> : Concise execution plan or progress log (collapsed by default in UI).")
-            appendLine("3. <reply>...</reply> : User-facing message, report, or intermediate update (displayed normally in Markdown). You may emit <reply> mid-task and continue working without <done>.")
+            appendLine("3. <reply>...</reply> : User-facing message, report, or intermediate update (rendered in Markdown). You may emit <reply> mid-task and continue working without <done>.")
             appendLine("4. <run>command</run> : Execute a local Linux shell command in the workspace. Output returns to you in the next turn as <tool_result type=\"run\">.")
             appendLine("5. <read path=\"relative/or/abs/path\"></read> : Read a file or list a directory.")
             appendLine("6. <write path=\"relative/or/abs/path\">full file content</write> : Create or overwrite a file.")
@@ -75,12 +77,27 @@ class ContextBuilder {
             }
             appendLine("12. <done></done> : Emit ONLY when the entire task is finished and no further actions are needed. Anything inside <done> is destroyed and never shown. As long as you do NOT emit <done>, the harness will execute your action tags and continue the loop.")
             appendLine()
+            if (settings.saveCodeToWorkspaceInsteadOfReply) {
+                appendLine("## CODE OUTPUT POLICY (STRICT)")
+                appendLine("- NEVER paste source code files or long code listings directly inside <reply>.")
+                appendLine("- ALWAYS save code into files inside the active workspace using <write path=\"...\">...</write> (or <edit> / <run>).")
+                appendLine("- In <reply>, state the exact saved file path(s) and a concise Markdown summary of what was written or changed.")
+                appendLine()
+            }
+            appendLine("## EXCEPTION & FAILURE HANDLING POLICIES (MUST OBEY)")
+            appendLine("- Missing runtime / execution environment (e.g. python3/node/git unavailable): ${policyText(settings.onMissingRuntime)}")
+            appendLine("- Permission denied / directory access error: ${policyText(settings.onPermissionDenied)}")
+            appendLine("- Network / API request failure: ${policyText(settings.onNetworkError)}")
+            appendLine("- Shell command non-zero exit / test failure: ${policyText(settings.onCommandFailed)}")
+            appendLine("- Ambiguous user requirement or destructive risk: ${policyText(settings.onAmbiguousOrRisky)}")
+            appendLine("- Approaching step or context limit: ${policyText(settings.onStepLimitApproaching)}")
+            appendLine()
             appendLine("## RUNTIME ENVIRONMENT")
             appendLine("- Current Time: $now")
-            appendLine("- Active Workspace: ${workspaceDir.absolutePath}")
+            appendLine("- Active Writable Workspace: ${workspaceDir.absolutePath}")
             appendLine("- Access Permission: $permDesc")
             appendLine("- Network Access: ${if (settings.networkAccessEnabled) "ENABLED" else "DISABLED"}")
-            if (envDiagnostics.isNotBlank()) {
+            if (settings.includeLinuxDiagnosticsInContext && envDiagnostics.isNotBlank()) {
                 appendLine("- Linux Diagnostics:\n$envDiagnostics")
             }
             appendLine()
@@ -108,9 +125,6 @@ class ContextBuilder {
         }
     }
 
-    /**
-     * Converts conversation history into LlmMessages with automatic context window compaction.
-     */
     fun buildConversationMessages(
         systemPrompt: String,
         history: List<ChatMessage>,
@@ -128,7 +142,7 @@ class ContextBuilder {
                                 if (a.previewText.isNotBlank()) "\n  Preview: ${a.previewText.take(2000)}" else ""
                         }
                     } else ""
-                    val prefix = if (msg.isInjected) "[Mid-run User Supplement]\n" else ""
+                    val prefix = if (msg.isInjected) "[Mid-run User Supplement — Respond to and incorporate this immediately]\n" else ""
                     LlmMessage("user", prefix + msg.text + attachText)
                 }
                 MessageRole.ASSISTANT -> {
@@ -150,13 +164,10 @@ class ContextBuilder {
                     }.ifBlank { msg.text }
                     LlmMessage("assistant", rebuilt)
                 }
-                MessageRole.SYSTEM_TOOL -> {
-                    LlmMessage("user", msg.text)
-                }
+                MessageRole.SYSTEM_TOOL -> LlmMessage("user", msg.text)
             }
         }
 
-        // Context compaction: keep most recent turns fitting budget; summarize dropped older turns
         var totalChars = systemPrompt.length
         val keptReversed = mutableListOf<LlmMessage>()
         var droppedCount = 0
@@ -180,11 +191,11 @@ class ContextBuilder {
         return result
     }
 
-    private fun snapshotWorkspaceTree(root: File, maxEntries: Int): String {
+    private fun snapshotWorkspaceTree(root: File, maxEntries: Int, maxDepth: Int): String {
         if (!root.exists()) return "(workspace directory not yet created)"
         val entries = mutableListOf<String>()
         fun walk(dir: File, depth: Int) {
-            if (entries.size >= maxEntries || depth > 3) return
+            if (entries.size >= maxEntries || depth > maxDepth) return
             val children = dir.listFiles()?.sortedWith(compareBy<File> { !it.isDirectory }.thenBy { it.name }) ?: return
             for (c in children) {
                 if (entries.size >= maxEntries) return
