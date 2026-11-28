@@ -1,24 +1,30 @@
 package com.wusper.code
 
+import android.content.Intent
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.lifecycle.viewmodel.compose.viewModel
+import com.wusper.code.core.auth.GoogleDriveOAuth
 import com.wusper.code.ui.WusperRoot
 import com.wusper.code.ui.theme.WusperCodeTheme
 import com.wusper.code.ui.viewmodel.MainViewModel
 
 class MainActivity : ComponentActivity() {
+
+    private val vm: MainViewModel by viewModels()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        handleIncomingIntent(intent)
+
         setContent {
-            val vm: MainViewModel = viewModel()
             val uiState by vm.uiState.collectAsState()
 
             LaunchedEffect(uiState.isAgentRunning, uiState.settings.keepScreenOnWhileRunning) {
@@ -43,6 +49,19 @@ class MainActivity : ComponentActivity() {
             ) {
                 WusperRoot(vm = vm, state = uiState)
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(intent: Intent?) {
+        val data = intent?.data ?: return
+        if (GoogleDriveOAuth.isOAuthRedirect(data)) {
+            vm.handleGoogleDriveOAuthRedirect(data)
         }
     }
 }

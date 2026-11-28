@@ -143,7 +143,7 @@ class AgentEngine(
             }
 
             val parsedBlocks = parser.currentBlocks().toMutableList()
-            history[assistantIndex] = history[assistantIndex].copy(blocks = parsedBlocks.toList())
+            history[assistantIndex] = history[assistantIndex].copy(blocks = parsedBlocks.toList(), hasDone = parser.hasDone)
             onHistoryUpdated(history.toList())
             onPersistCheckpoint(history.toList())
 

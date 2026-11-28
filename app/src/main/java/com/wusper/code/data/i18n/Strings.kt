@@ -279,6 +279,9 @@ interface AppStrings {
     val quickPrompt1: String
     val quickPrompt2: String
     val quickPrompt3: String
+    val expandWorkProcess: String
+    val collapseWorkProcess: String
+    val processItemsUnit: String
 }
 
 object Localization {
@@ -718,6 +721,9 @@ object Localization {
         override val quickPrompt1 = "檢查目前工作區結構與系統環境"
         override val quickPrompt2 = "建立一個 Python 腳本並執行測試"
         override val quickPrompt3 = "啟動子代理分析專案並以互動表單詢問我"
+        override val expandWorkProcess = "展開工作過程"
+        override val collapseWorkProcess = "收起工作過程"
+        override val processItemsUnit = "項"
     }
 
         private val zhCn: AppStrings = object : AppStrings {
@@ -982,6 +988,9 @@ object Localization {
         override val quickPrompt1 = "检查当前工作区结构与系统环境"
         override val quickPrompt2 = "创建一个 Python 脚本并执行测试"
         override val quickPrompt3 = "启动子代理分析项目并以交互表单询问我"
+        override val expandWorkProcess = "展开工作过程"
+        override val collapseWorkProcess = "收起工作过程"
+        override val processItemsUnit = "项"
     }
 
         private val en: AppStrings = object : AppStrings {
@@ -1246,5 +1255,8 @@ object Localization {
         override val quickPrompt1 = "Inspect current workspace structure and Linux environment"
         override val quickPrompt2 = "Create a script in workspace and run verification tests"
         override val quickPrompt3 = "Spawn a subagent to analyze a topic and ask me via HTML form"
+        override val expandWorkProcess = "Expand work process"
+        override val collapseWorkProcess = "Collapse work process"
+        override val processItemsUnit = "items"
     }
 }

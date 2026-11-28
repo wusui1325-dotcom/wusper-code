@@ -10,6 +10,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.wusper.code.core.agent.AgentEngine
 import com.wusper.code.core.agent.ContextBuilder
+import com.wusper.code.core.auth.GoogleDriveOAuth
 import com.wusper.code.core.llm.LlmClient
 import com.wusper.code.core.shell.LinuxShellExecutor
 import com.wusper.code.data.model.*
@@ -546,6 +547,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun submitAskResponse(blockId: String, payload: String) {
         agentEngine.submitAskResponse(blockId, payload)
+    }
+
+
+    fun handleGoogleDriveOAuthRedirect(redirectUri: Uri) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(statusBanner = "Connecting Google Drive...") }
+            val res = GoogleDriveOAuth.exchangeCodeForTokens(redirectUri)
+            res.fold(
+                onSuccess = { tokens ->
+                    updateSettings { s ->
+                        val updatedTools = s.tools.map { t ->
+                            if (t.category == ToolCategory.GOOGLE_DRIVE) {
+                                t.copy(
+                                    enabled = true,
+                                    apiKeyOrToken = tokens.accessToken,
+                                    extraParam2 = tokens.refreshToken.ifBlank { t.extraParam2 }
+                                )
+                            } else t
+                        }
+                        s.copy(tools = updatedTools)
+                    }
+                    _uiState.update { it.copy(statusBanner = "Google Drive connected") }
+                },
+                onFailure = { e ->
+                    _uiState.update { it.copy(statusBanner = "Google Drive OAuth failed: ${e.message}") }
+                }
+            )
+        }
     }
 
     fun updateTool(updatedTool: ToolConfig) {

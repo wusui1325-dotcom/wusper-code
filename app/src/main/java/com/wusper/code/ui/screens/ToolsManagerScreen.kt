@@ -16,7 +16,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import android.content.Intent
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.wusper.code.core.auth.GoogleDriveOAuth
 import com.wusper.code.data.i18n.AppStrings
 import com.wusper.code.data.i18n.Localization
 import com.wusper.code.data.model.AppLanguage
@@ -37,6 +40,7 @@ fun ToolsManagerScreen(
     val lang = settings.language
     val strings = Localization.of(lang)
     var editingTool by remember { mutableStateOf<ToolConfig?>(null) }
+    val context = LocalContext.current
 
     val builtins = remember(settings.tools) { settings.tools.filter { it.category == ToolCategory.BUILTIN } }
     val externals = remember(settings.tools) { settings.tools.filter { it.category != ToolCategory.BUILTIN } }
@@ -72,6 +76,18 @@ fun ToolsManagerScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+            if (!state.statusBanner.isNullOrBlank()) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                        .clickable { vm.clearStatusBanner() }
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    Text(state.statusBanner.orEmpty(), style = MaterialTheme.typography.labelSmall)
+                }
+                Spacer(Modifier.width(8.dp))
             }
             MonoFilledButton(
                 icon = Icons.Rounded.Add,
@@ -279,6 +295,23 @@ private fun ToolConfigDialog(
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
+                if (initial.category == ToolCategory.GOOGLE_DRIVE) {
+                    val ctx = LocalContext.current
+                    MonoFilledButton(
+                        icon = Icons.Rounded.Login,
+                        label = when (lang) {
+                            AppLanguage.ZH_TW -> "一鍵登入 Google Drive 帳號"
+                            AppLanguage.ZH_CN -> "一键登录 Google Drive 账号"
+                            AppLanguage.EN -> "Sign in with Google Drive"
+                        },
+                        onClick = {
+                            val authIntent = Intent(Intent.ACTION_VIEW, GoogleDriveOAuth.buildAuthUri())
+                            authIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            runCatching { ctx.startActivity(authIntent) }
+                            onDismiss()
+                        }
+                    )
+                }
                 TextField(
                     value = token,
                     onValueChange = { token = it },

@@ -59,7 +59,8 @@ data class ChatMessage(
     val blocks: List<AgentBlock> = emptyList(),
     val timestampMs: Long = System.currentTimeMillis(),
     val modelUsed: String = "",
-    val isInjected: Boolean = false
+    val isInjected: Boolean = false,
+    val hasDone: Boolean = false
 )
 
 @Serializable

@@ -822,3 +822,103 @@ private fun splitCodeFences(raw: String): List<MdSegment> {
     }
     return result
 }
+
+
+/**
+ * Single collapsible bar folding all <thinking>, <working>, and <ask> blocks
+ * accumulated between the previous <done> and the current <done>.
+ */
+@Composable
+fun FoldedWorkProcessCard(
+    blocks: List<AgentBlock>,
+    strings: AppStrings,
+    settings: AppSettings,
+    onSubmitAsk: (String, String) -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { expanded = !expanded }
+                .padding(horizontal = 14.dp, vertical = 10.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Layers,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = if (expanded) strings.collapseWorkProcess else strings.expandWorkProcess,
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Spacer(Modifier.width(8.dp))
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                    .padding(horizontal = 7.dp, vertical = 2.dp)
+            ) {
+                Text(
+                    text = "${blocks.size} ${strings.processItemsUnit}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Spacer(Modifier.weight(1f))
+            Icon(
+                imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+
+        AnimatedVisibility(visible = expanded) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 10.dp, end = 10.dp, bottom = 10.dp)
+            ) {
+                blocks.forEach { block ->
+                    when (block.type) {
+                        BlockType.THINKING -> CollapsibleTraceBlock(
+                            icon = Icons.Rounded.Psychology,
+                            title = strings.thinking,
+                            content = block.content,
+                            isStreaming = false,
+                            defaultExpanded = false,
+                            codeFontSizeSp = settings.codeFontSizeSp
+                        )
+                        BlockType.WORKING -> CollapsibleTraceBlock(
+                            icon = Icons.Rounded.Engineering,
+                            title = strings.working,
+                            content = block.content,
+                            isStreaming = false,
+                            defaultExpanded = false,
+                            codeFontSizeSp = settings.codeFontSizeSp
+                        )
+                        BlockType.ASK -> AskWebViewCard(
+                            block = block,
+                            strings = strings,
+                            onSubmitResponse = { payload -> onSubmitAsk(block.id, payload) }
+                        )
+                        else -> Unit
+                    }
+                }
+            }
+        }
+    }
+}

@@ -27,8 +27,13 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.wusper.code.data.i18n.Localization
+import com.wusper.code.data.model.AgentBlock
 import com.wusper.code.data.model.AttachmentType
+import com.wusper.code.data.model.BlockType
+import com.wusper.code.data.model.ChatMessage
+import com.wusper.code.data.model.MessageRole
 import com.wusper.code.ui.components.FloatingInputBar
+import com.wusper.code.ui.components.FoldedWorkProcessCard
 import com.wusper.code.ui.components.MessageItemView
 import com.wusper.code.ui.components.SidebarDrawer
 import com.wusper.code.ui.components.WusperLogoImage
@@ -64,7 +69,7 @@ fun WorkspaceScreen(
 
     val listState = rememberLazyListState()
     LaunchedEffect(state.activeSession.messages.size, state.isAgentRunning, settings.autoScrollWhileStreaming) {
-        val count = state.activeSession.messages.size
+        val count = buildTimelineEntries(state.activeSession.messages).size
         if (count > 0 && settings.autoScrollWhileStreaming) {
             listState.animateScrollToItem(count - 1)
         }
@@ -170,6 +175,7 @@ fun WorkspaceScreen(
                         }
                     }
                 } else {
+                    val timeline = remember(messages) { buildTimelineEntries(messages) }
                     LazyColumn(
                         state = listState,
                         contentPadding = PaddingValues(
@@ -183,14 +189,22 @@ fun WorkspaceScreen(
                             .widthIn(max = settings.messageMaxWidthDp.coerceIn(640, 1200).dp)
                             .align(Alignment.TopCenter)
                     ) {
-                        items(messages, key = { it.id }) { msg ->
-                            MessageItemView(
-                                message = msg,
-                                strings = strings,
-                                settings = settings,
-                                onApproveBlock = { blockId, ok -> vm.approveBlock(blockId, ok) },
-                                onSubmitAsk = { blockId, payload -> vm.submitAskResponse(blockId, payload) }
-                            )
+                        items(timeline, key = { it.key }) { entry ->
+                            when (entry) {
+                                is TimelineEntry.Message -> MessageItemView(
+                                    message = entry.message,
+                                    strings = strings,
+                                    settings = settings,
+                                    onApproveBlock = { blockId, ok -> vm.approveBlock(blockId, ok) },
+                                    onSubmitAsk = { blockId, payload -> vm.submitAskResponse(blockId, payload) }
+                                )
+                                is TimelineEntry.FoldedProcess -> FoldedWorkProcessCard(
+                                    blocks = entry.blocks,
+                                    strings = strings,
+                                    settings = settings,
+                                    onSubmitAsk = { blockId, payload -> vm.submitAskResponse(blockId, payload) }
+                                )
+                            }
                         }
                     }
                 }
@@ -382,4 +396,71 @@ private fun QuickStarterChip(
             maxLines = 2
         )
     }
+}
+
+
+private sealed interface TimelineEntry {
+    val key: String
+    data class Message(val message: ChatMessage) : TimelineEntry {
+        override val key: String get() = message.id
+    }
+    data class FoldedProcess(override val key: String, val blocks: List<AgentBlock>) : TimelineEntry
+}
+
+private val FOLDABLE_TYPES = setOf(BlockType.THINKING, BlockType.WORKING, BlockType.ASK)
+
+/**
+ * Groups messages into segments delimited by assistant messages with hasDone == true.
+ * Within every completed segment (between previous <done> and this <done>), all THINKING,
+ * WORKING, and ASK blocks are folded into a single collapsible "展開工作過程" bar.
+ */
+private fun buildTimelineEntries(messages: List<ChatMessage>): List<TimelineEntry> {
+    val entries = mutableListOf<TimelineEntry>()
+    val segment = mutableListOf<ChatMessage>()
+
+    fun flushCompletedSegment(doneAnchorId: String) {
+        val foldedBlocks = mutableListOf<AgentBlock>()
+        segment.forEach { msg ->
+            if (msg.role == MessageRole.ASSISTANT) {
+                foldedBlocks.addAll(msg.blocks.filter { it.type in FOLDABLE_TYPES })
+            }
+        }
+        var insertedFoldBar = false
+        segment.forEach { msg ->
+            when (msg.role) {
+                MessageRole.USER -> entries.add(TimelineEntry.Message(msg))
+                MessageRole.SYSTEM_TOOL -> Unit
+                MessageRole.ASSISTANT -> {
+                    if (!insertedFoldBar && foldedBlocks.isNotEmpty()) {
+                        entries.add(TimelineEntry.FoldedProcess("fold_$doneAnchorId", foldedBlocks.toList()))
+                        insertedFoldBar = true
+                    }
+                    val remaining = msg.blocks.filterNot { it.type in FOLDABLE_TYPES || it.type == BlockType.DONE }
+                    if (remaining.isNotEmpty()) {
+                        entries.add(TimelineEntry.Message(msg.copy(blocks = remaining)))
+                    }
+                }
+            }
+        }
+        if (!insertedFoldBar && foldedBlocks.isNotEmpty()) {
+            entries.add(TimelineEntry.FoldedProcess("fold_$doneAnchorId", foldedBlocks.toList()))
+        }
+        segment.clear()
+    }
+
+    for (msg in messages) {
+        segment.add(msg)
+        if (msg.role == MessageRole.ASSISTANT && msg.hasDone) {
+            flushCompletedSegment(msg.id)
+        }
+    }
+
+    // Any remaining in-progress messages (before <done>) render normally in real time
+    for (msg in segment) {
+        if (msg.role != MessageRole.SYSTEM_TOOL) {
+            entries.add(TimelineEntry.Message(msg))
+        }
+    }
+
+    return entries
 }
