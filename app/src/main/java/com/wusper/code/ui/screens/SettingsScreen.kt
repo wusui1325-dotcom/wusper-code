@@ -526,7 +526,7 @@ private fun SettingsCategoryContent(
                 SliderRow(strings.labelMaxOutputTokens, s.maxOutputTokens.toFloat(), 1024f..32768f, "${s.maxOutputTokens}") { v ->
                     vm.updateSettings { it.copy(maxOutputTokens = v.roundToInt()) }
                 }
-                SliderRow(strings.labelRequestTimeout, s.requestTimeoutSeconds.toFloat(), 30f..600f, "${s.requestTimeoutSeconds}s") { v ->
+                SliderRow(strings.labelRequestTimeout, s.requestTimeoutSeconds.toFloat(), 30f..900f, "${s.requestTimeoutSeconds}s") { v ->
                     vm.updateSettings { it.copy(requestTimeoutSeconds = v.roundToInt()) }
                 }
                 SliderRow(strings.labelAutoRetry, s.maxApiRetries.toFloat(), 0f..5f, "${s.maxApiRetries}") { v ->
@@ -605,7 +605,7 @@ private fun SettingsCategoryContent(
                 SwitchRow(strings.swAutoContinueTitle, strings.swAutoContinueSub, s.autoContinueWithoutDone) { v ->
                     vm.updateSettings { it.copy(autoContinueWithoutDone = v) }
                 }
-                SliderRow(strings.labelMaxSteps, s.maxAgentSteps.toFloat(), 5f..100f, "${s.maxAgentSteps}") { v ->
+                SliderRow(strings.labelMaxSteps, s.maxAgentSteps.toFloat(), 10f..500f, "${s.maxAgentSteps}") { v ->
                     vm.updateSettings { it.copy(maxAgentSteps = v.roundToInt()) }
                 }
                 SliderRow(strings.labelSubagentDepth, s.subagentMaxDepth.toFloat(), 1f..5f, "${s.subagentMaxDepth}") { v ->
@@ -806,10 +806,10 @@ private fun SettingsCategoryContent(
                     modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(Modifier.height(8.dp))
-                SliderRow(strings.labelCommandTimeout, s.commandTimeoutSeconds.toFloat(), 10f..300f, "${s.commandTimeoutSeconds}s") { v ->
+                SliderRow(strings.labelCommandTimeout, s.commandTimeoutSeconds.toFloat(), 15f..1800f, "${s.commandTimeoutSeconds}s") { v ->
                     vm.updateSettings { it.copy(commandTimeoutSeconds = v.roundToInt()) }
                 }
-                SliderRow(strings.labelMaxOutputChars, s.maxCommandOutputChars.toFloat(), 2000f..64000f, "${s.maxCommandOutputChars}") { v ->
+                SliderRow(strings.labelMaxOutputChars, s.maxCommandOutputChars.toFloat(), 4000f..128000f, "${s.maxCommandOutputChars}") { v ->
                     vm.updateSettings { it.copy(maxCommandOutputChars = v.roundToInt()) }
                 }
                 Spacer(Modifier.height(8.dp))

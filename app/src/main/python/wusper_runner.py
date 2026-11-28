@@ -1,3 +1,4 @@
+import importlib
 import io
 import os
 import runpy
@@ -7,11 +8,40 @@ import traceback
 from contextlib import redirect_stdout, redirect_stderr
 
 
+def _evict_workspace_modules(workspace_dir: str) -> None:
+    """Evicts cached modules loaded from workspace_dir so edits take effect immediately."""
+    if not workspace_dir:
+        return
+    ws_real = os.path.realpath(workspace_dir)
+    to_remove = []
+    for name, mod in list(sys.modules.items()):
+        mod_file = getattr(mod, "__file__", None)
+        if mod_file:
+            try:
+                if os.path.realpath(mod_file).startswith(ws_real):
+                    to_remove.append(name)
+            except Exception:
+                pass
+    for name in to_remove:
+        sys.modules.pop(name, None)
+    importlib.invalidate_caches()
+
+
+def _strip_shell_redirections(tokens: list) -> list:
+    """Strips harmless shell redirection tokens like 2>&1 or 1>&2 if the AI included them."""
+    cleaned = []
+    for tok in tokens:
+        if tok in ("2>&1", "1>&2", ">&2", "&>"):
+            continue
+        cleaned.append(tok)
+    return cleaned
+
+
 def run_python_command(raw_args: str, workspace_dir: str) -> tuple:
     """
-    Executes a python3 CLI-style invocation (e.g. '-c "..."', 'script.py arg1', '--version')
-    inside the given workspace_dir using Wusper Code's embedded CPython 3.11 runtime.
-    Returns (exit_code: int, combined_output: str).
+    Executes a python3 CLI-style invocation (e.g. '-c "..."', '-m unittest', 'script.py arg1')
+    inside workspace_dir using Wusper Code's embedded CPython 3.11 runtime.
+    Always returns (int exit_code, str combined_output) — never a Python bool!
     """
     stdout_buf = io.StringIO()
     stderr_buf = io.StringIO()
@@ -25,8 +55,9 @@ def run_python_command(raw_args: str, workspace_dir: str) -> tuple:
             os.chdir(workspace_dir)
             if workspace_dir not in sys.path:
                 sys.path.insert(0, workspace_dir)
+            _evict_workspace_modules(workspace_dir)
 
-        tokens = shlex.split(raw_args) if raw_args.strip() else []
+        tokens = _strip_shell_redirections(shlex.split(raw_args) if raw_args.strip() else [])
         if not tokens or tokens[0] in ("-V", "--version"):
             return 0, f"Python {sys.version}"
 
@@ -57,8 +88,11 @@ def run_python_command(raw_args: str, workspace_dir: str) -> tuple:
     except SystemExit as e:
         if e.code is None:
             exit_code = 0
+        elif isinstance(e.code, bool):
+            # Must check bool BEFORE int in Python (bool is a subclass of int; Chaquopy rejects bool->Int!)
+            exit_code = 1 if e.code else 0
         elif isinstance(e.code, int):
-            exit_code = e.code
+            exit_code = int(e.code)
         else:
             stderr_buf.write(str(e.code) + "\n")
             exit_code = 1
@@ -76,4 +110,4 @@ def run_python_command(raw_args: str, workspace_dir: str) -> tuple:
     out = stdout_buf.getvalue()
     err = stderr_buf.getvalue()
     combined = out + (("\n" if out and err else "") + err if err else "")
-    return exit_code, combined or "(no output)"
+    return int(exit_code), str(combined or "(no output)")

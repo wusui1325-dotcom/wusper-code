@@ -24,7 +24,12 @@ class SettingsStore(private val context: Context) {
         if (!settingsFile.exists()) return AppSettings()
         return runCatching {
             val loaded = json.decodeFromString<AppSettings>(settingsFile.readText())
-            if (loaded.tools.isEmpty()) loaded.copy(tools = DefaultTools.create()) else loaded
+            loaded.copy(
+                tools = if (loaded.tools.isEmpty()) DefaultTools.create() else loaded.tools,
+                maxAgentSteps = if (loaded.maxAgentSteps == 25) 120 else loaded.maxAgentSteps,
+                commandTimeoutSeconds = if (loaded.commandTimeoutSeconds == 60) 300 else loaded.commandTimeoutSeconds,
+                requestTimeoutSeconds = if (loaded.requestTimeoutSeconds == 180) 300 else loaded.requestTimeoutSeconds
+            )
         }.getOrElse {
             AppSettings()
         }

@@ -27,13 +27,11 @@ object ShellSafetyClassifier {
 
     private val escapePatterns = listOf(
         Regex("""(^|\s)\.\.(/|\s|$)"""),
-        Regex("""/sdcard(/|\s|$)"""),
-        Regex("""/storage(/|\s|$)"""),
-        Regex("""/data/data(/|\s|$)"""),
-        Regex("""/etc(/|\s|$)"""),
-        Regex("""/proc(/|\s|$)"""),
-        Regex("""/sys(/|\s|$)"""),
         Regex("""~/""")
+    )
+
+    private val sensitiveRoots = listOf(
+        "/sdcard", "/storage", "/data/data", "/data/user", "/etc", "/proc", "/sys"
     )
 
     fun attemptsWorkspaceEscape(command: String, workspaceDirPath: String): Boolean {
@@ -41,21 +39,31 @@ object ShellSafetyClassifier {
         if (escapePatterns.any { it.containsMatchIn(trimmed) }) {
             return true
         }
-        val absPathRegex = Regex("""(?<=^|\s|["'=])(/[a-zA-Z0-9._/\-]+)""")
-        val allowedSystemPrefixes = listOf(
-            workspaceDirPath.trimEnd('/'),
+        val wsPrefix = workspaceDirPath.trimEnd('/')
+        val nativeLibPrefix = WusperApp.nativeLibDirPath.trimEnd('/')
+        val allowedPrefixes = listOfNotNull(
+            wsPrefix.takeIf { it.isNotEmpty() },
+            nativeLibPrefix.takeIf { it.isNotEmpty() },
             "/system/bin",
             "/system/xbin",
-            "/bin/",
-            "/usr/bin/",
-            "/dev/null"
+            "/bin",
+            "/usr/bin",
+            "/dev/null",
+            "/tmp"
         )
+
+        // Only inspect tokens that actually look like sensitive absolute filesystem paths (not URLs or sed /a/b/)
+        val absPathRegex = Regex("""(?<=^|\s|["'=])(/[a-zA-Z0-9._/\-]+)""")
         for (match in absPathRegex.findAll(trimmed)) {
             val path = match.groupValues[1]
-            val allowed = allowedSystemPrefixes.any { prefix ->
-                path == prefix || path.startsWith("$prefix/")
+            // Ignore allowed workspace / system / nativeLib prefixes
+            if (allowedPrefixes.any { prefix -> path == prefix || path.startsWith("$prefix/") }) {
+                continue
             }
-            if (!allowed) return true
+            // Only flag if it targets a real outside filesystem root
+            if (sensitiveRoots.any { root -> path == root || path.startsWith("$root/") }) {
+                return true
+            }
         }
         return false
     }
@@ -105,16 +113,13 @@ class LinuxShellExecutor {
         return if (f.exists() && f.canExecute()) f else null
     }
 
-    /**
-     * Detects direct python / python3 invocations that can execute directly on embedded CPython 3.11.
-     */
     private fun isDirectPythonInvocation(command: String): Boolean {
         val t = command.trim()
         if (!(t == "python" || t == "python3" || t.startsWith("python ") || t.startsWith("python3 "))) {
             return false
         }
-        // Avoid intercepting compound shell pipelines (e.g. `python3 a.py | grep foo`)
-        val hasShellOperators = t.contains(" && ") || t.contains(" || ") || t.contains(" | ") || t.contains(" > ")
+        val hasShellOperators = t.contains(" && ") || t.contains(" || ") || t.contains(" | ") ||
+            t.contains(" > ") || t.contains(" >> ") || t.contains(";") || t.contains("\n")
         return !hasShellOperators
     }
 
@@ -164,7 +169,6 @@ class LinuxShellExecutor {
             }
         }
 
-        // Route direct python / python3 commands natively to embedded CPython 3.11!
         if (isDirectPythonInvocation(command) && EmbeddedPythonRunner.isAvailable()) {
             val pyRes = EmbeddedPythonRunner.execute(command, workspaceDir)
             onOutputChunk(pyRes.output)
@@ -210,7 +214,7 @@ class LinuxShellExecutor {
 
             val process = pb.start()
             val outputBuilder = StringBuilder()
-            val maxChars = settings.maxCommandOutputChars.coerceIn(1000, 100_000)
+            val maxChars = settings.maxCommandOutputChars.coerceIn(2000, 128_000)
 
             val readerThread = Thread {
                 runCatching {
@@ -231,7 +235,7 @@ class LinuxShellExecutor {
             }
             readerThread.start()
 
-            val timeoutSec = settings.commandTimeoutSeconds.coerceIn(5, 600).toLong()
+            val timeoutSec = settings.commandTimeoutSeconds.coerceIn(10, 1800).toLong()
             val finished = process.waitFor(timeoutSec, TimeUnit.SECONDS)
             if (!finished) {
                 process.destroyForcibly()
@@ -261,14 +265,14 @@ class LinuxShellExecutor {
     suspend fun inspectEnvironment(workspaceDir: File, settings: AppSettings): String = withContext(Dispatchers.IO) {
         val bb = busyboxFile()
         val pyStatus = if (EmbeddedPythonRunner.isAvailable()) {
-            "BUILT-IN NATIVE CPython 3.11 (call directly via `python3 script.py` or `python3 -c '...'`; includes stdlib, requests, pyyaml)"
+            "READY — Built-in native CPython 3.11 (stdlib + requests + pyyaml)"
         } else {
             "unavailable"
         }
         val bbStatus = if (bb != null) {
-            "BUILT-IN STATIC BusyBox (${bb.absolutePath}) — awk, sed, tar, wget, unzip, grep, find, diff, patch, base64, sha256sum, xargs ready"
+            "READY — ${bb.absolutePath}"
         } else {
-            "system toybox/sh only"
+            "system /system/bin/sh + toybox"
         }
         val probe = """
             echo "OS: $(uname -srm 2>/dev/null || echo Android-Linux)"

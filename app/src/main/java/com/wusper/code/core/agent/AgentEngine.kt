@@ -76,7 +76,7 @@ class AgentEngine(
         val history = initialHistory.toMutableList()
         val initialSettings = settingsProvider()
         val envDiag = runCatching { shellExecutor.inspectEnvironment(workspaceDir, initialSettings) }.getOrDefault("")
-        val maxSteps = initialSettings.maxAgentSteps.coerceIn(1, 100)
+        val maxSteps = initialSettings.maxAgentSteps.coerceIn(1, 500)
 
         for (step in 1..maxSteps) {
             currentCoroutineContext().ensureActive()

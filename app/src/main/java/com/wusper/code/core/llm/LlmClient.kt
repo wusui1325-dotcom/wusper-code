@@ -27,7 +27,7 @@ class LlmClient {
     private val json = Json { ignoreUnknownKeys = true }
 
     private fun buildHttpClient(timeoutSeconds: Int): OkHttpClient {
-        val sec = timeoutSeconds.coerceIn(15, 600).toLong()
+        val sec = timeoutSeconds.coerceIn(15, 900).toLong()
         return OkHttpClient.Builder()
             .connectTimeout(30, TimeUnit.SECONDS)
             .readTimeout(sec, TimeUnit.SECONDS)
