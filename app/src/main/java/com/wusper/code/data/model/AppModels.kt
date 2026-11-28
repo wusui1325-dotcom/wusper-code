@@ -147,8 +147,8 @@ data class ToolConfig(
     val enabled: Boolean = false,
     val endpointUrl: String = "",
     val apiKeyOrToken: String = "",
-    val extraParam1: String = "", // e.g., Drive Folder ID or GitHub default owner/repo
-    val extraParam2: String = ""  // e.g., Custom HTTP Method / Auth Header Name
+    val extraParam1: String = "",
+    val extraParam2: String = ""
 )
 
 object DefaultTools {
@@ -232,9 +232,10 @@ data class AttachmentItem(
 data class AppSettings(
     val onboardingCompleted: Boolean = false,
     val language: AppLanguage = AppLanguage.ZH_TW,
-    val agentResponseLanguage: String = "auto", // auto, zh-TW, zh-CN, en
+    val agentResponseLanguage: String = "auto",
+    val use24HourClock: Boolean = true,
 
-    // Provider & BYOK
+    // 1. Model & API
     val providerId: String = "deepseek",
     val apiBaseUrl: String = "https://api.deepseek.com/v1",
     val apiKey: String = "",
@@ -244,12 +245,16 @@ data class AppSettings(
     val thinkingEffort: ThinkingEffort = ThinkingEffort.HIGH,
     val temperature: Float = 0.2f,
     val topP: Float = 0.95f,
+    val frequencyPenalty: Float = 0.0f,
+    val presencePenalty: Float = 0.0f,
     val maxOutputTokens: Int = 8192,
     val requestTimeoutSeconds: Int = 180,
+    val maxApiRetries: Int = 2,
+    val organizationId: String = "",
     val customHeadersRaw: String = "",
     val fallbackModel: String = "",
 
-    // Workspace & Linux Environment
+    // 2. Workspace & Linux Environment
     val workspaceMode: WorkspaceMode = WorkspaceMode.APP_PRIVATE,
     val customWorkspaceUri: String = "",
     val customWorkspaceDisplayPath: String = "",
@@ -257,35 +262,67 @@ data class AppSettings(
     val commandTimeoutSeconds: Int = 60,
     val maxCommandOutputChars: Int = 16000,
     val customEnvVarsRaw: String = "LANG=en_US.UTF-8\nTERM=xterm-256color",
+    val httpProxyUrl: String = "",
     val networkAccessEnabled: Boolean = true,
+    val includeWorkspaceTreeInContext: Boolean = true,
+    val workspaceTreeMaxDepth: Int = 3,
+    val includeLinuxDiagnosticsInContext: Boolean = true,
 
-    // Agent Harness
+    // 3. Agent Harness
     val permissionLevel: PermissionLevel = PermissionLevel.AUTO_REVIEW,
     val maxAgentSteps: Int = 25,
+    val autoContinueWithoutDone: Boolean = true,
     val subagentMaxDepth: Int = 2,
     val subagentModelOverride: String = "",
     val contextWindowTokens: Int = 128000,
     val autoCompactThresholdPercent: Int = 80,
     val safeCommandsWhitelist: String = "ls,pwd,cat,head,tail,wc,grep,find,stat,echo,printf,uname,whoami,date,env,which,file,du,df,git status,git log,git diff,git branch",
+    val blockedCommandsBlacklist: String = "rm -rf /,mkfs,dd if=/dev/zero,reboot,shutdown",
     val customSystemPrompt: String = "",
     val userMemoryNotes: String = "",
 
-    // Appearance & Layout
+    // 4. Appearance & Background
     val themeMode: ThemeMode = ThemeMode.LIGHT,
     val customBackgroundPath: String = "",
     val backgroundOpacity: Float = 0.35f,
     val backgroundScrim: Float = 0.25f,
-    val backgroundBlurEnabled: Boolean = false,
+    val backgroundBlurRadius: Float = 0f,
     val uiFontScale: Float = 1.0f,
     val codeFontSizeSp: Float = 13f,
     val sidebarWidthFraction: Float = 0.25f,
     val inputHorizontalMarginFraction: Float = 0.15f,
+    val messageMaxWidthDp: Int = 920,
+    val compactMessageDensity: Boolean = false,
     val showStreamingCursor: Boolean = true,
     val autoExpandThinking: Boolean = false,
     val autoExpandWorking: Boolean = false,
-    val showTokenUsageBadge: Boolean = true,
-    val hapticFeedbackEnabled: Boolean = true,
+    val autoExpandRunOutput: Boolean = true,
+    val showModelBadgeOnReplies: Boolean = true,
+    val showTimestampsOnMessages: Boolean = false,
+    val showQuickStarterPrompts: Boolean = true,
     val keepScreenOnWhileRunning: Boolean = true,
+
+    // 5. Input & Interaction
+    val enterKeySendsOnHardwareKeyboard: Boolean = true,
+    val autoScrollWhileStreaming: Boolean = true,
+    val enableMidRunInjection: Boolean = true,
+    val hapticFeedbackEnabled: Boolean = true,
+    val askWebViewMaxHeightDp: Int = 360,
+
+    // 6. Notifications & Feedback
+    val notifyOnTaskComplete: Boolean = true,
+    val notifyOnApprovalNeeded: Boolean = true,
+    val subtleCompletionVibration: Boolean = true,
+
+    // 7. Security & Privacy
+    val redactSecretsFromToolOutput: Boolean = true,
+    val secureScreenFlag: Boolean = false,
+    val ephemeralSessionsByDefault: Boolean = false,
+
+    // 8. Developer & Diagnostics
+    val debugShowRawXmlBlocks: Boolean = false,
+    val showTokenEstimateBadge: Boolean = true,
+    val verboseSseLogging: Boolean = false,
 
     // Tools
     val tools: List<ToolConfig> = DefaultTools.create()

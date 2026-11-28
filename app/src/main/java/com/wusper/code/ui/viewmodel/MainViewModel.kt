@@ -8,6 +8,7 @@ import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.wusper.code.core.agent.AgentEngine
+import com.wusper.code.core.agent.ContextBuilder
 import com.wusper.code.core.llm.LlmClient
 import com.wusper.code.core.shell.LinuxShellExecutor
 import com.wusper.code.data.model.*
@@ -23,7 +24,6 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.util.UUID
 
 enum class AppScreen {
     ONBOARDING,
@@ -53,7 +53,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val sessionStore = SessionStore(application)
     private val llmClient = LlmClient()
     private val shellExecutor = LinuxShellExecutor()
-    private val agentEngine = AgentEngine(llmClient = llmClient, shellExecutor = shellExecutor)
+    private val contextBuilder = ContextBuilder()
+    private val agentEngine = AgentEngine(
+        llmClient = llmClient,
+        shellExecutor = shellExecutor,
+        contextBuilder = contextBuilder
+    )
 
     private val _uiState = MutableStateFlow(MainUiState())
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
@@ -169,6 +174,48 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun exportAllSessionsJson(): String = sessionStore.exportAllAsJson()
 
+    fun exportConfigJson(includeSecrets: Boolean): String =
+        settingsStore.exportConfigJson(_uiState.value.settings, includeSecrets)
+
+    fun importConfigJson(raw: String): Boolean {
+        val res = settingsStore.importConfigJson(raw)
+        return res.fold(
+            onSuccess = { loaded ->
+                val merged = loaded.copy(onboardingCompleted = true)
+                settingsStore.save(merged)
+                _uiState.update { it.copy(settings = merged, statusBanner = "Configuration imported") }
+                true
+            },
+            onFailure = {
+                _uiState.update { s -> s.copy(statusBanner = "Import failed: ${it.message}") }
+                false
+            }
+        )
+    }
+
+    fun clearWorkspaceTempFiles(): Int {
+        val ws = resolveWorkspaceDir()
+        var deleted = 0
+        listOf(".tmp", ".attachments").forEach { sub ->
+            val dir = File(ws, sub)
+            if (dir.exists() && dir.isDirectory) {
+                dir.listFiles()?.forEach {
+                    if (it.deleteRecursively()) deleted++
+                }
+            }
+        }
+        return deleted
+    }
+
+    fun previewCurrentSystemPrompt(): String {
+        val s = _uiState.value.settings
+        return contextBuilder.buildSystemPrompt(
+            settings = s,
+            workspaceDir = resolveWorkspaceDir(s),
+            envDiagnostics = _uiState.value.envDiagnostics
+        )
+    }
+
     fun totalSessionsStorageBytes(): Long = sessionStore.totalStorageBytes()
 
     private fun refreshSummaries() {
@@ -206,7 +253,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun resolveTreeUriToFilePath(uri: Uri): String {
         val docId = uri.lastPathSegment.orEmpty()
-        // e.g. primary:Documents/MyProject
         if (docId.startsWith("primary:")) {
             val rel = docId.removePrefix("primary:")
             return File(Environment.getExternalStorageDirectory(), rel).absolutePath
@@ -247,7 +293,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             val mime = app.contentResolver.getType(uri) ?: "application/octet-stream"
-            // Copy into workspace/.attachments so local Linux tools can inspect it too
             val wsDir = resolveWorkspaceDir()
             val attachDir = File(wsDir, ".attachments").apply { if (!exists()) mkdirs() }
             val destFile = File(attachDir, displayName)
@@ -335,8 +380,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val attachments = state.pendingAttachments
         if (text.isEmpty() && attachments.isEmpty()) return
 
-        // If agent is already running, inject/supplement mid-run!
-        if (state.isAgentRunning) {
+        if (state.isAgentRunning && state.settings.enableMidRunInjection) {
             val injectedMsg = ChatMessage(
                 role = MessageRole.USER,
                 text = text,
@@ -353,7 +397,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
-        // Start a new agent run
         val userMsg = ChatMessage(
             role = MessageRole.USER,
             text = text,
@@ -370,7 +413,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             workspacePathSnapshot = resolveWorkspaceDir(state.settings).absolutePath,
             messages = curSession.messages + userMsg
         )
-        sessionStore.saveSession(updatedSession)
+        if (!state.settings.ephemeralSessionsByDefault) {
+            sessionStore.saveSession(updatedSession)
+        }
 
         _uiState.update {
             it.copy(
@@ -401,7 +446,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     messages = finalHistory,
                     updatedAtMs = System.currentTimeMillis()
                 )
-                withContext(Dispatchers.IO) { sessionStore.saveSession(saved) }
+                if (!_uiState.value.settings.ephemeralSessionsByDefault) {
+                    withContext(Dispatchers.IO) { sessionStore.saveSession(saved) }
+                }
                 _uiState.update {
                     it.copy(
                         activeSession = saved,
@@ -411,7 +458,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             } catch (_: CancellationException) {
                 val saved = _uiState.value.activeSession.copy(updatedAtMs = System.currentTimeMillis())
-                withContext(Dispatchers.IO) { sessionStore.saveSession(saved) }
+                if (!_uiState.value.settings.ephemeralSessionsByDefault) {
+                    withContext(Dispatchers.IO) { sessionStore.saveSession(saved) }
+                }
                 _uiState.update {
                     it.copy(
                         isAgentRunning = false,

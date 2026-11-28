@@ -20,6 +20,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -30,6 +31,7 @@ import com.wusper.code.data.model.AttachmentType
 import com.wusper.code.ui.components.FloatingInputBar
 import com.wusper.code.ui.components.MessageItemView
 import com.wusper.code.ui.components.SidebarDrawer
+import com.wusper.code.ui.components.WusperLogoImage
 import com.wusper.code.ui.onboarding.monoTextFieldColors
 import com.wusper.code.ui.viewmodel.AppScreen
 import com.wusper.code.ui.viewmodel.MainUiState
@@ -61,14 +63,13 @@ fun WorkspaceScreen(
     }
 
     val listState = rememberLazyListState()
-    LaunchedEffect(state.activeSession.messages.size, state.isAgentRunning) {
+    LaunchedEffect(state.activeSession.messages.size, state.isAgentRunning, settings.autoScrollWhileStreaming) {
         val count = state.activeSession.messages.size
-        if (count > 0) {
+        if (count > 0 && settings.autoScrollWhileStreaming) {
             listState.animateScrollToItem(count - 1)
         }
     }
 
-    // Push-Drawer Architecture: Sidebar slides in on the left (~25% width) and pushes the main screen to the right!
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
@@ -86,7 +87,6 @@ fun WorkspaceScreen(
         )
 
         Row(modifier = Modifier.fillMaxSize()) {
-            // Left Sliding Sidebar (~25% width)
             if (animatedSidebarWidth > 1.dp) {
                 SidebarDrawer(
                     strings = strings,
@@ -102,21 +102,23 @@ fun WorkspaceScreen(
                 )
             }
 
-            // Main Canvas (pushed to the right when sidebar opens)
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
                     .background(MaterialTheme.colorScheme.background)
             ) {
-                // Optional Custom Uploaded Background Image
                 if (settings.customBackgroundPath.isNotBlank() && File(settings.customBackgroundPath).exists()) {
+                    val blurMod = if (settings.backgroundBlurRadius > 0.5f) {
+                        Modifier.blur(settings.backgroundBlurRadius.dp)
+                    } else Modifier
                     AsyncImage(
                         model = File(settings.customBackgroundPath),
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
                             .fillMaxSize()
+                            .then(blurMod)
                             .alpha(settings.backgroundOpacity.coerceIn(0.05f, 1f))
                     )
                     Box(
@@ -126,10 +128,8 @@ fun WorkspaceScreen(
                     )
                 }
 
-                // Message Stream or Serene Mostly-Empty Main Canvas
                 val messages = state.activeSession.messages
                 if (messages.isEmpty()) {
-                    // Mostly empty modern monochrome canvas
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
@@ -137,49 +137,36 @@ fun WorkspaceScreen(
                             .fillMaxSize()
                             .padding(bottom = 140.dp, start = 32.dp, end = 32.dp)
                     ) {
-                        Box(
+                        WusperLogoImage(
                             modifier = Modifier
-                                .size(52.dp)
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Terminal,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(26.dp)
-                            )
-                        }
-                        Spacer(Modifier.height(14.dp))
-                        Text(
-                            text = strings.emptyHeroTitle,
-                            style = MaterialTheme.typography.headlineMedium,
-                            color = MaterialTheme.colorScheme.onBackground
+                                .height(68.dp)
+                                .widthIn(max = 280.dp)
                         )
-                        Spacer(Modifier.height(6.dp))
+                        Spacer(Modifier.height(10.dp))
                         Text(
                             text = strings.emptyHeroSubtitle,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Spacer(Modifier.height(22.dp))
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.widthIn(max = 680.dp)
-                        ) {
-                            QuickStarterChip(
-                                icon = Icons.Rounded.FolderOpen,
-                                text = strings.quickPrompt1,
-                                onClick = { vm.sendOrInjectMessage(strings.quickPrompt1) },
-                                modifier = Modifier.weight(1f)
-                            )
-                            QuickStarterChip(
-                                icon = Icons.Rounded.Code,
-                                text = strings.quickPrompt2,
-                                onClick = { vm.sendOrInjectMessage(strings.quickPrompt2) },
-                                modifier = Modifier.weight(1f)
-                            )
+                        if (settings.showQuickStarterPrompts) {
+                            Spacer(Modifier.height(26.dp))
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.widthIn(max = 680.dp)
+                            ) {
+                                QuickStarterChip(
+                                    icon = Icons.Rounded.FolderOpen,
+                                    text = strings.quickPrompt1,
+                                    onClick = { vm.sendOrInjectMessage(strings.quickPrompt1) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                QuickStarterChip(
+                                    icon = Icons.Rounded.Code,
+                                    text = strings.quickPrompt2,
+                                    onClick = { vm.sendOrInjectMessage(strings.quickPrompt2) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
                         }
                     }
                 } else {
@@ -193,7 +180,7 @@ fun WorkspaceScreen(
                         ),
                         modifier = Modifier
                             .fillMaxSize()
-                            .widthIn(max = 920.dp)
+                            .widthIn(max = settings.messageMaxWidthDp.coerceIn(640, 1200).dp)
                             .align(Alignment.TopCenter)
                     ) {
                         items(messages, key = { it.id }) { msg ->
@@ -208,7 +195,7 @@ fun WorkspaceScreen(
                     }
                 }
 
-                // Top-Left Menu Button (and minimal status pill if running)
+                // Top-Left Menu Button
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
@@ -255,7 +242,6 @@ fun WorkspaceScreen(
                     }
                 }
 
-                // Bottom Floating Rounded-Rectangle Input Composer
                 FloatingInputBar(
                     strings = strings,
                     settings = settings,
@@ -281,7 +267,6 @@ fun WorkspaceScreen(
         }
     }
 
-    // Add Source Dialog (URL / Workspace File / Clipboard)
     if (showAddSourceDialog) {
         AlertDialog(
             onDismissRequest = { showAddSourceDialog = false },

@@ -47,32 +47,15 @@ fun SidebarDrawer(
             .navigationBarsPadding()
             .padding(horizontal = 14.dp, vertical = 14.dp)
     ) {
-        // Brand Header
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
+        // Brand Logo Header (uploaded wusper code_ logo)
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 6.dp, vertical = 6.dp)
+                .padding(horizontal = 6.dp, vertical = 6.dp),
+            contentAlignment = Alignment.CenterStart
         ) {
-            Box(
-                modifier = Modifier
-                    .size(28.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(MaterialTheme.colorScheme.primary),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Terminal,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier.size(16.dp)
-                )
-            }
-            Spacer(Modifier.width(10.dp))
-            Text(
-                text = strings.appName,
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface
+            WusperLogoImage(
+                modifier = Modifier.height(30.dp)
             )
         }
 

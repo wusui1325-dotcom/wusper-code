@@ -29,6 +29,14 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            LaunchedEffect(uiState.settings.secureScreenFlag) {
+                if (uiState.settings.secureScreenFlag) {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                } else {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                }
+            }
+
             WusperCodeTheme(
                 themeMode = uiState.settings.themeMode,
                 fontScale = uiState.settings.uiFontScale

@@ -22,6 +22,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.wusper.code.data.i18n.Localization
 import com.wusper.code.data.model.*
+import com.wusper.code.ui.components.WusperLogoImage
 import com.wusper.code.ui.components.permissionIcon
 import com.wusper.code.ui.viewmodel.MainUiState
 import com.wusper.code.ui.viewmodel.MainViewModel
@@ -64,38 +65,19 @@ fun OnboardingScreen(
                 .fillMaxHeight()
                 .padding(horizontal = 28.dp, vertical = 24.dp)
         ) {
-            // Top Brand & Progress Indicator
+            // Top Brand Logo & Progress Indicator
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(MaterialTheme.colorScheme.primary),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Terminal,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
+                WusperLogoImage(modifier = Modifier.height(34.dp))
                 Spacer(Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = strings.appName,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    Text(
-                        text = "${step + 1} / $totalSteps",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+                Text(
+                    text = "${step + 1} / $totalSteps",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f)
+                )
                 TextButton(onClick = { vm.completeOnboarding() }) {
                     Text(strings.skip, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -103,7 +85,6 @@ fun OnboardingScreen(
 
             Spacer(Modifier.height(14.dp))
 
-            // Flat monochrome segmented step bar
             Row(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier.fillMaxWidth()
@@ -124,7 +105,6 @@ fun OnboardingScreen(
 
             Spacer(Modifier.height(24.dp))
 
-            // Scrollable Step Content
             Column(
                 modifier = Modifier
                     .weight(1f)
@@ -132,7 +112,6 @@ fun OnboardingScreen(
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 when (step) {
-                    // STEP 0: Language
                     0 -> {
                         Text(strings.onboardWelcomeTitle, style = MaterialTheme.typography.headlineMedium)
                         Text(
@@ -153,7 +132,6 @@ fun OnboardingScreen(
                         }
                     }
 
-                    // STEP 1: BYOK + Provider + Endpoint Preview
                     1 -> {
                         Text(strings.onboardByokTitle, style = MaterialTheme.typography.headlineMedium)
                         Text(
@@ -162,7 +140,6 @@ fun OnboardingScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
 
-                        // Provider preset grid (2 columns)
                         val rows = ProviderPresets.all.chunked(2)
                         rows.forEach { pair ->
                             Row(
@@ -219,7 +196,6 @@ fun OnboardingScreen(
                             }
                         }
 
-                        // Endpoint Link Input + Live Preview
                         Text(strings.onboardEndpointPreview, style = MaterialTheme.typography.labelMedium)
                         TextField(
                             value = settings.apiBaseUrl,
@@ -237,7 +213,6 @@ fun OnboardingScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
 
-                        // API Key Input
                         Text(strings.onboardApiKey, style = MaterialTheme.typography.labelMedium)
                         TextField(
                             value = settings.apiKey,
@@ -258,7 +233,6 @@ fun OnboardingScreen(
                             modifier = Modifier.fillMaxWidth()
                         )
 
-                        // Test Connection & Fetch Models
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -286,7 +260,6 @@ fun OnboardingScreen(
                         }
                     }
 
-                    // STEP 2: Workspace Selection
                     2 -> {
                         Text(strings.onboardWorkspaceTitle, style = MaterialTheme.typography.headlineMedium)
                         Text(
@@ -319,7 +292,6 @@ fun OnboardingScreen(
                         }
                     }
 
-                    // STEP 3: Permissions & Network
                     3 -> {
                         Text(strings.onboardPermTitle, style = MaterialTheme.typography.headlineMedium)
                         Text(
@@ -361,7 +333,6 @@ fun OnboardingScreen(
                         }
                     }
 
-                    // STEP 4: Theme & Custom Background
                     4 -> {
                         Text(strings.onboardThemeTitle, style = MaterialTheme.typography.headlineMedium)
                         Text(
@@ -426,7 +397,6 @@ fun OnboardingScreen(
 
             Spacer(Modifier.height(16.dp))
 
-            // Bottom Navigation Controls
             Row(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
