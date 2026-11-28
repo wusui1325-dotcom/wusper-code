@@ -1,0 +1,470 @@
+package com.wusper.code.ui.viewmodel
+
+import android.app.Application
+import android.content.Intent
+import android.net.Uri
+import android.os.Environment
+import android.provider.OpenableColumns
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.wusper.code.core.agent.AgentEngine
+import com.wusper.code.core.llm.LlmClient
+import com.wusper.code.core.shell.LinuxShellExecutor
+import com.wusper.code.data.model.*
+import com.wusper.code.data.storage.SessionStore
+import com.wusper.code.data.storage.SettingsStore
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.UUID
+
+enum class AppScreen {
+    ONBOARDING,
+    WORKSPACE,
+    TOOLS,
+    SETTINGS
+}
+
+data class MainUiState(
+    val settings: AppSettings = AppSettings(),
+    val screen: AppScreen = AppScreen.WORKSPACE,
+    val sidebarOpen: Boolean = false,
+    val sessionSummaries: List<SessionSummary> = emptyList(),
+    val activeSession: ChatSession = ChatSession(),
+    val inputText: String = "",
+    val pendingAttachments: List<AttachmentItem> = emptyList(),
+    val isAgentRunning: Boolean = false,
+    val isFetchingModels: Boolean = false,
+    val modelsError: String? = null,
+    val envDiagnostics: String = "",
+    val statusBanner: String? = null
+)
+
+class MainViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val settingsStore = SettingsStore(application)
+    private val sessionStore = SessionStore(application)
+    private val llmClient = LlmClient()
+    private val shellExecutor = LinuxShellExecutor()
+    private val agentEngine = AgentEngine(llmClient = llmClient, shellExecutor = shellExecutor)
+
+    private val _uiState = MutableStateFlow(MainUiState())
+    val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
+
+    private var activeAgentJob: Job? = null
+
+    init {
+        val loadedSettings = settingsStore.load()
+        val summaries = sessionStore.listSummaries()
+        val initialSession = summaries.firstOrNull()?.let { sessionStore.loadSession(it.id) }
+            ?: ChatSession(workspacePathSnapshot = resolveWorkspaceDir(loadedSettings).absolutePath)
+
+        _uiState.value = MainUiState(
+            settings = loadedSettings,
+            screen = if (loadedSettings.onboardingCompleted) AppScreen.WORKSPACE else AppScreen.ONBOARDING,
+            sessionSummaries = summaries,
+            activeSession = initialSession
+        )
+
+        refreshEnvDiagnostics()
+    }
+
+    fun updateSettings(transform: (AppSettings) -> AppSettings) {
+        _uiState.update { state ->
+            val updated = transform(state.settings)
+            settingsStore.save(updated)
+            state.copy(settings = updated)
+        }
+    }
+
+    fun completeOnboarding() {
+        updateSettings { it.copy(onboardingCompleted = true) }
+        _uiState.update { it.copy(screen = AppScreen.WORKSPACE) }
+        refreshEnvDiagnostics()
+    }
+
+    fun reopenOnboarding() {
+        _uiState.update { it.copy(screen = AppScreen.ONBOARDING, sidebarOpen = false) }
+    }
+
+    fun navigateTo(screen: AppScreen) {
+        _uiState.update { it.copy(screen = screen, sidebarOpen = false) }
+    }
+
+    fun toggleSidebar(open: Boolean? = null) {
+        _uiState.update { it.copy(sidebarOpen = open ?: !it.sidebarOpen) }
+    }
+
+    fun updateInputText(text: String) {
+        _uiState.update { it.copy(inputText = text) }
+    }
+
+    fun clearStatusBanner() {
+        _uiState.update { it.copy(statusBanner = null) }
+    }
+
+    fun createNewSession() {
+        stopAgent()
+        val ws = resolveWorkspaceDir(_uiState.value.settings).absolutePath
+        val fresh = ChatSession(workspacePathSnapshot = ws)
+        _uiState.update {
+            it.copy(
+                activeSession = fresh,
+                pendingAttachments = emptyList(),
+                inputText = "",
+                screen = AppScreen.WORKSPACE,
+                sidebarOpen = false
+            )
+        }
+    }
+
+    fun openSession(id: String) {
+        stopAgent()
+        val loaded = sessionStore.loadSession(id) ?: return
+        _uiState.update {
+            it.copy(
+                activeSession = loaded,
+                screen = AppScreen.WORKSPACE,
+                sidebarOpen = false
+            )
+        }
+    }
+
+    fun togglePinSession(id: String) {
+        val loaded = sessionStore.loadSession(id) ?: return
+        sessionStore.saveSession(loaded.copy(pinned = !loaded.pinned))
+        refreshSummaries()
+    }
+
+    fun deleteSession(id: String) {
+        sessionStore.deleteSession(id)
+        val summaries = sessionStore.listSummaries()
+        val cur = _uiState.value.activeSession
+        if (cur.id == id) {
+            val next = summaries.firstOrNull()?.let { sessionStore.loadSession(it.id) } ?: ChatSession()
+            _uiState.update { it.copy(activeSession = next, sessionSummaries = summaries) }
+        } else {
+            _uiState.update { it.copy(sessionSummaries = summaries) }
+        }
+    }
+
+    fun clearAllSessions() {
+        stopAgent()
+        sessionStore.clearAll()
+        _uiState.update {
+            it.copy(
+                sessionSummaries = emptyList(),
+                activeSession = ChatSession(workspacePathSnapshot = resolveWorkspaceDir(it.settings).absolutePath),
+                statusBanner = "History cleared"
+            )
+        }
+    }
+
+    fun exportAllSessionsJson(): String = sessionStore.exportAllAsJson()
+
+    fun totalSessionsStorageBytes(): Long = sessionStore.totalStorageBytes()
+
+    private fun refreshSummaries() {
+        _uiState.update { it.copy(sessionSummaries = sessionStore.listSummaries()) }
+    }
+
+    fun resolveWorkspaceDir(settings: AppSettings = _uiState.value.settings): File {
+        if (settings.workspaceMode == WorkspaceMode.DEVICE_STORAGE && settings.customWorkspaceDisplayPath.isNotBlank()) {
+            val candidate = File(settings.customWorkspaceDisplayPath)
+            if (candidate.exists() && candidate.isDirectory && candidate.canRead()) {
+                return candidate
+            }
+        }
+        return settingsStore.getPrivateWorkspaceDir()
+    }
+
+    fun onWorkspaceFolderPicked(uri: Uri) {
+        val app = getApplication<Application>()
+        runCatching {
+            app.contentResolver.takePersistableUriPermission(
+                uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            )
+        }
+        val resolvedPath = resolveTreeUriToFilePath(uri)
+        updateSettings {
+            it.copy(
+                workspaceMode = WorkspaceMode.DEVICE_STORAGE,
+                customWorkspaceUri = uri.toString(),
+                customWorkspaceDisplayPath = resolvedPath
+            )
+        }
+        refreshEnvDiagnostics()
+    }
+
+    private fun resolveTreeUriToFilePath(uri: Uri): String {
+        val docId = uri.lastPathSegment.orEmpty()
+        // e.g. primary:Documents/MyProject
+        if (docId.startsWith("primary:")) {
+            val rel = docId.removePrefix("primary:")
+            return File(Environment.getExternalStorageDirectory(), rel).absolutePath
+        }
+        return uri.path ?: settingsStore.getPrivateWorkspaceDir().absolutePath
+    }
+
+    fun onBackgroundImagePicked(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val app = getApplication<Application>()
+            runCatching {
+                val bgFile = File(settingsStore.getBackgroundsDir(), "custom_bg_${System.currentTimeMillis()}.jpg")
+                app.contentResolver.openInputStream(uri)?.use { input ->
+                    bgFile.outputStream().use { out -> input.copyTo(out) }
+                }
+                updateSettings { it.copy(customBackgroundPath = bgFile.absolutePath) }
+            }
+        }
+    }
+
+    fun clearCustomBackground() {
+        val old = _uiState.value.settings.customBackgroundPath
+        if (old.isNotBlank()) runCatching { File(old).delete() }
+        updateSettings { it.copy(customBackgroundPath = "") }
+    }
+
+    fun addAttachmentFromUri(uri: Uri, type: AttachmentType) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val app = getApplication<Application>()
+            var displayName = "attachment"
+            var sizeBytes = 0L
+            app.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                    if (nameIdx >= 0) displayName = cursor.getString(nameIdx) ?: displayName
+                    if (sizeIdx >= 0) sizeBytes = cursor.getLong(sizeIdx)
+                }
+            }
+            val mime = app.contentResolver.getType(uri) ?: "application/octet-stream"
+            // Copy into workspace/.attachments so local Linux tools can inspect it too
+            val wsDir = resolveWorkspaceDir()
+            val attachDir = File(wsDir, ".attachments").apply { if (!exists()) mkdirs() }
+            val destFile = File(attachDir, displayName)
+            var preview = ""
+            runCatching {
+                app.contentResolver.openInputStream(uri)?.use { input ->
+                    destFile.outputStream().use { out -> input.copyTo(out) }
+                }
+                if (mime.startsWith("text/") || displayName.endsWith(".md") || displayName.endsWith(".json") ||
+                    displayName.endsWith(".kt") || displayName.endsWith(".py") || displayName.endsWith(".txt")
+                ) {
+                    preview = destFile.readText().take(3000)
+                }
+            }
+
+            val item = AttachmentItem(
+                name = displayName,
+                type = type,
+                uriOrPath = destFile.absolutePath,
+                mimeType = mime,
+                previewText = preview,
+                sizeBytes = sizeBytes
+            )
+            _uiState.update { it.copy(pendingAttachments = it.pendingAttachments + item) }
+        }
+    }
+
+    fun addSourceItem(name: String, type: AttachmentType, uriOrPath: String, previewText: String = "") {
+        val item = AttachmentItem(
+            name = name,
+            type = type,
+            uriOrPath = uriOrPath,
+            previewText = previewText
+        )
+        _uiState.update { it.copy(pendingAttachments = it.pendingAttachments + item) }
+    }
+
+    fun removeAttachment(id: String) {
+        _uiState.update { it.copy(pendingAttachments = it.pendingAttachments.filterNot { a -> a.id == id }) }
+    }
+
+    fun fetchModelsFromProvider() {
+        val settings = _uiState.value.settings
+        if (settings.apiBaseUrl.isBlank()) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isFetchingModels = true, modelsError = null) }
+            val res = llmClient.fetchModels(settings)
+            res.fold(
+                onSuccess = { models ->
+                    val merged = if (models.isNotEmpty()) models else settings.cachedModels
+                    val nextSelected = if (settings.selectedModel.isBlank() || (models.isNotEmpty() && settings.selectedModel !in models && settings.providerId == "custom")) {
+                        merged.firstOrNull().orEmpty()
+                    } else settings.selectedModel
+                    updateSettings {
+                        it.copy(
+                            cachedModels = merged,
+                            selectedModel = nextSelected.ifBlank { it.selectedModel }
+                        )
+                    }
+                    _uiState.update { it.copy(isFetchingModels = false, modelsError = null) }
+                },
+                onFailure = { e ->
+                    _uiState.update {
+                        it.copy(
+                            isFetchingModels = false,
+                            modelsError = e.message ?: "Failed to fetch models"
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun refreshEnvDiagnostics() {
+        viewModelScope.launch {
+            val settings = _uiState.value.settings
+            val diag = shellExecutor.inspectEnvironment(resolveWorkspaceDir(settings), settings)
+            _uiState.update { it.copy(envDiagnostics = diag) }
+        }
+    }
+
+    fun sendOrInjectMessage(overrideText: String? = null) {
+        val state = _uiState.value
+        val text = (overrideText ?: state.inputText).trim()
+        val attachments = state.pendingAttachments
+        if (text.isEmpty() && attachments.isEmpty()) return
+
+        // If agent is already running, inject/supplement mid-run!
+        if (state.isAgentRunning) {
+            val injectedMsg = ChatMessage(
+                role = MessageRole.USER,
+                text = text,
+                attachments = attachments,
+                isInjected = true
+            )
+            agentEngine.enqueueUserInjection(injectedMsg)
+            _uiState.update {
+                it.copy(
+                    inputText = "",
+                    pendingAttachments = emptyList()
+                )
+            }
+            return
+        }
+
+        // Start a new agent run
+        val userMsg = ChatMessage(
+            role = MessageRole.USER,
+            text = text,
+            attachments = attachments
+        )
+        val curSession = state.activeSession
+        val autoTitle = if (curSession.title.isBlank()) {
+            text.replace('\n', ' ').take(42).ifBlank { "New Session" }
+        } else curSession.title
+
+        val updatedSession = curSession.copy(
+            title = autoTitle,
+            updatedAtMs = System.currentTimeMillis(),
+            workspacePathSnapshot = resolveWorkspaceDir(state.settings).absolutePath,
+            messages = curSession.messages + userMsg
+        )
+        sessionStore.saveSession(updatedSession)
+
+        _uiState.update {
+            it.copy(
+                activeSession = updatedSession,
+                sessionSummaries = sessionStore.listSummaries(),
+                inputText = "",
+                pendingAttachments = emptyList(),
+                isAgentRunning = true
+            )
+        }
+
+        activeAgentJob = viewModelScope.launch {
+            try {
+                val wsDir = resolveWorkspaceDir(_uiState.value.settings)
+                val finalHistory = agentEngine.runAgentLoop(
+                    initialHistory = updatedSession.messages,
+                    settingsProvider = { _uiState.value.settings },
+                    workspaceDir = wsDir,
+                    onHistoryUpdated = { newHistory ->
+                        val latestSession = _uiState.value.activeSession.copy(
+                            messages = newHistory,
+                            updatedAtMs = System.currentTimeMillis()
+                        )
+                        _uiState.update { it.copy(activeSession = latestSession) }
+                    }
+                )
+                val saved = _uiState.value.activeSession.copy(
+                    messages = finalHistory,
+                    updatedAtMs = System.currentTimeMillis()
+                )
+                withContext(Dispatchers.IO) { sessionStore.saveSession(saved) }
+                _uiState.update {
+                    it.copy(
+                        activeSession = saved,
+                        sessionSummaries = sessionStore.listSummaries(),
+                        isAgentRunning = false
+                    )
+                }
+            } catch (_: CancellationException) {
+                val saved = _uiState.value.activeSession.copy(updatedAtMs = System.currentTimeMillis())
+                withContext(Dispatchers.IO) { sessionStore.saveSession(saved) }
+                _uiState.update {
+                    it.copy(
+                        isAgentRunning = false,
+                        sessionSummaries = sessionStore.listSummaries()
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isAgentRunning = false,
+                        statusBanner = e.message ?: "Agent error"
+                    )
+                }
+            }
+        }
+    }
+
+    fun stopAgent() {
+        agentEngine.cancelAllPending()
+        activeAgentJob?.cancel()
+        activeAgentJob = null
+        _uiState.update { it.copy(isAgentRunning = false) }
+    }
+
+    fun approveBlock(blockId: String, approved: Boolean) {
+        agentEngine.submitApproval(blockId, approved)
+    }
+
+    fun submitAskResponse(blockId: String, payload: String) {
+        agentEngine.submitAskResponse(blockId, payload)
+    }
+
+    fun updateTool(updatedTool: ToolConfig) {
+        updateSettings { s ->
+            val exists = s.tools.any { it.id == updatedTool.id }
+            val next = if (exists) {
+                s.tools.map { if (it.id == updatedTool.id) updatedTool else it }
+            } else {
+                s.tools + updatedTool
+            }
+            s.copy(tools = next)
+        }
+    }
+
+    fun deleteCustomTool(toolId: String) {
+        updateSettings { s ->
+            s.copy(tools = s.tools.filterNot { it.id == toolId && it.category == ToolCategory.CUSTOM_HTTP })
+        }
+    }
+
+    fun resetAllSettings() {
+        val fresh = AppSettings(onboardingCompleted = true)
+        settingsStore.save(fresh)
+        _uiState.update { it.copy(settings = fresh, statusBanner = "Settings reset to defaults") }
+    }
+}

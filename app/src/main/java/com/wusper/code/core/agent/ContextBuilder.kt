@@ -1,0 +1,200 @@
+package com.wusper.code.core.agent
+
+import com.wusper.code.core.llm.LlmMessage
+import com.wusper.code.data.model.AppLanguage
+import com.wusper.code.data.model.AppSettings
+import com.wusper.code.data.model.BlockType
+import com.wusper.code.data.model.ChatMessage
+import com.wusper.code.data.model.MessageRole
+import com.wusper.code.data.model.PermissionLevel
+import com.wusper.code.data.model.ToolCategory
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+class ContextBuilder {
+
+    fun buildSystemPrompt(
+        settings: AppSettings,
+        workspaceDir: File,
+        envDiagnostics: String,
+        isSubagent: Boolean = false
+    ): String {
+        val now = SimpleDateFormat("yyyy-MM-dd HH:mm:ss z", Locale.US).format(Date())
+        val langHint = when (settings.agentResponseLanguage) {
+            "zh-TW" -> "Respond to the user in Traditional Chinese (繁體中文)."
+            "zh-CN" -> "Respond to the user in Simplified Chinese (简体中文)."
+            "en" -> "Respond to the user in English."
+            else -> when (settings.language) {
+                AppLanguage.ZH_TW -> "Match the user's language (default Traditional Chinese / 繁體中文)."
+                AppLanguage.ZH_CN -> "Match the user's language (default Simplified Chinese / 简体中文)."
+                AppLanguage.EN -> "Match the user's language (default English)."
+            }
+        }
+
+        val permDesc = when (settings.permissionLevel) {
+            PermissionLevel.ALWAYS_REVIEW -> "ALWAYS_REVIEW (every Linux command & file write requires explicit user approval)"
+            PermissionLevel.AUTO_REVIEW -> "AUTO_REVIEW (read-only workspace commands run automatically; mutations require approval)"
+            PermissionLevel.WORKSPACE_FULL -> "WORKSPACE_FULL (full autonomy inside workspace; paths outside workspace are blocked)"
+            PermissionLevel.FULL_ACCESS -> "FULL_ACCESS (unrestricted local Linux filesystem & shell access)"
+        }
+
+        val enabledExternalTools = settings.tools
+            .filter { it.enabled && it.category != ToolCategory.BUILTIN }
+            .joinToString("\n") { t ->
+                "- name=\"${t.id}\" (${t.name}): ${t.description}"
+            }
+
+        val workspaceTree = snapshotWorkspaceTree(workspaceDir, maxEntries = 60)
+
+        return buildString {
+            appendLine("You are Wusper Code, an autonomous Android-native AI software engineering and systems agent.")
+            if (isSubagent) {
+                appendLine("MODE: SUBAGENT. Focus exclusively on the delegated task. Emit a clear <reply> with your findings/results and finish with <done></done>.")
+            }
+            appendLine()
+            appendLine("## STRICT OUTPUT TAG PROTOCOL")
+            appendLine("You MUST structure EVERY response using the following XML-style tags:")
+            appendLine("1. <thinking>...</thinking> : Private step-by-step reasoning (collapsed by default in UI).")
+            appendLine("2. <working>...</working> : Concise execution plan or progress log (collapsed by default in UI).")
+            appendLine("3. <reply>...</reply> : User-facing message, report, or intermediate update (displayed normally in Markdown). You may emit <reply> mid-task and continue working without <done>.")
+            appendLine("4. <run>command</run> : Execute a local Linux shell command in the workspace. Output returns to you in the next turn as <tool_result type=\"run\">.")
+            appendLine("5. <read path=\"relative/or/abs/path\"></read> : Read a file or list a directory.")
+            appendLine("6. <write path=\"relative/or/abs/path\">full file content</write> : Create or overwrite a file.")
+            appendLine("7. <edit path=\"relative/or/abs/path\">old_snippet<<<REPLACE>>>new_snippet</edit> : Targeted in-place edit.")
+            if (settings.networkAccessEnabled) {
+                appendLine("8. <fetch>https://example.com</fetch> : Fetch web page or JSON API over HTTP GET.")
+            }
+            if (!isSubagent) {
+                appendLine("9. <subagent>detailed task prompt</subagent> : Spawn an isolated child subagent with its own context window. Its final <reply> returns as <tool_result type=\"subagent\">.")
+                appendLine("10. <ask>...interactive HTML...</ask> : Pause and ask the user a question using rich HTML/CSS/JS. Call window.WusperBridge.submit(stringResult) when the user clicks a button or submits a form; their answer returns as <user_ask_response>.")
+            }
+            if (enabledExternalTools.isNotBlank()) {
+                appendLine("11. <tool name=\"TOOL_ID\" action=\"ACTION\">payload</tool> : Invoke a connected external tool.")
+            }
+            appendLine("12. <done></done> : Emit ONLY when the entire task is finished and no further actions are needed. Anything inside <done> is destroyed and never shown. As long as you do NOT emit <done>, the harness will execute your action tags and continue the loop.")
+            appendLine()
+            appendLine("## RUNTIME ENVIRONMENT")
+            appendLine("- Current Time: $now")
+            appendLine("- Active Workspace: ${workspaceDir.absolutePath}")
+            appendLine("- Access Permission: $permDesc")
+            appendLine("- Network Access: ${if (settings.networkAccessEnabled) "ENABLED" else "DISABLED"}")
+            if (envDiagnostics.isNotBlank()) {
+                appendLine("- Linux Diagnostics:\n$envDiagnostics")
+            }
+            appendLine()
+            appendLine("## WORKSPACE SNAPSHOT")
+            appendLine(workspaceTree)
+            if (enabledExternalTools.isNotBlank()) {
+                appendLine()
+                appendLine("## CONNECTED EXTERNAL TOOLS")
+                appendLine(enabledExternalTools)
+                appendLine("Actions: google_drive -> list|search|read; github -> list_repos|search_code|read_file; web_search -> search.")
+            }
+            if (settings.userMemoryNotes.isNotBlank()) {
+                appendLine()
+                appendLine("## PERSISTENT USER MEMORY & RULES")
+                appendLine(settings.userMemoryNotes.trim())
+            }
+            if (settings.customSystemPrompt.isNotBlank()) {
+                appendLine()
+                appendLine("## CUSTOM INSTRUCTIONS")
+                appendLine(settings.customSystemPrompt.trim())
+            }
+            appendLine()
+            appendLine("## LANGUAGE")
+            appendLine(langHint)
+        }
+    }
+
+    /**
+     * Converts conversation history into LlmMessages with automatic context window compaction.
+     */
+    fun buildConversationMessages(
+        systemPrompt: String,
+        history: List<ChatMessage>,
+        settings: AppSettings
+    ): List<LlmMessage> {
+        val result = mutableListOf(LlmMessage("system", systemPrompt))
+        val approxMaxChars = ((settings.contextWindowTokens * settings.autoCompactThresholdPercent) / 100) * 3
+
+        val serializedTurns = history.map { msg ->
+            when (msg.role) {
+                MessageRole.USER -> {
+                    val attachText = if (msg.attachments.isNotEmpty()) {
+                        "\n\n[Attachments]\n" + msg.attachments.joinToString("\n") { a ->
+                            "- (${a.type.name}) ${a.name}: ${a.uriOrPath}" +
+                                if (a.previewText.isNotBlank()) "\n  Preview: ${a.previewText.take(2000)}" else ""
+                        }
+                    } else ""
+                    val prefix = if (msg.isInjected) "[Mid-run User Supplement]\n" else ""
+                    LlmMessage("user", prefix + msg.text + attachText)
+                }
+                MessageRole.ASSISTANT -> {
+                    val rebuilt = msg.blocks.joinToString("\n") { b ->
+                        when (b.type) {
+                            BlockType.THINKING -> "<thinking>${b.content.take(1200)}</thinking>"
+                            BlockType.WORKING -> "<working>${b.content}</working>"
+                            BlockType.REPLY -> "<reply>${b.content}</reply>"
+                            BlockType.RUN -> "<run>${b.content}</run>"
+                            BlockType.SUBAGENT -> "<subagent>${b.content}</subagent>"
+                            BlockType.ASK -> "<ask>${b.content}</ask>"
+                            BlockType.READ -> "<read path=\"${b.attributes["path"].orEmpty()}\">${b.content}</read>"
+                            BlockType.WRITE -> "<write path=\"${b.attributes["path"].orEmpty()}\">${b.content}</write>"
+                            BlockType.EDIT -> "<edit path=\"${b.attributes["path"].orEmpty()}\">${b.content}</edit>"
+                            BlockType.FETCH -> "<fetch>${b.content}</fetch>"
+                            BlockType.TOOL -> "<tool name=\"${b.attributes["name"].orEmpty()}\" action=\"${b.attributes["action"].orEmpty()}\">${b.content}</tool>"
+                            BlockType.DONE -> ""
+                        }
+                    }.ifBlank { msg.text }
+                    LlmMessage("assistant", rebuilt)
+                }
+                MessageRole.SYSTEM_TOOL -> {
+                    LlmMessage("user", msg.text)
+                }
+            }
+        }
+
+        // Context compaction: keep most recent turns fitting budget; summarize dropped older turns
+        var totalChars = systemPrompt.length
+        val keptReversed = mutableListOf<LlmMessage>()
+        var droppedCount = 0
+        for (m in serializedTurns.reversed()) {
+            if (totalChars + m.content.length <= approxMaxChars || keptReversed.size < 4) {
+                keptReversed.add(m)
+                totalChars += m.content.length
+            } else {
+                droppedCount++
+            }
+        }
+        if (droppedCount > 0) {
+            result.add(
+                LlmMessage(
+                    "system",
+                    "[Context Compaction] $droppedCount earlier messages were compacted to fit the context window. Continue seamlessly from the recent history below."
+                )
+            )
+        }
+        result.addAll(keptReversed.reversed())
+        return result
+    }
+
+    private fun snapshotWorkspaceTree(root: File, maxEntries: Int): String {
+        if (!root.exists()) return "(workspace directory not yet created)"
+        val entries = mutableListOf<String>()
+        fun walk(dir: File, depth: Int) {
+            if (entries.size >= maxEntries || depth > 3) return
+            val children = dir.listFiles()?.sortedWith(compareBy<File> { !it.isDirectory }.thenBy { it.name }) ?: return
+            for (c in children) {
+                if (entries.size >= maxEntries) return
+                if (c.name.startsWith(".") && c.name != ".env") continue
+                val indent = "  ".repeat(depth)
+                entries.add("$indent${if (c.isDirectory) "📁 " else "📄 "}${c.name}")
+                if (c.isDirectory) walk(c, depth + 1)
+            }
+        }
+        walk(root, 0)
+        return if (entries.isEmpty()) "(empty workspace)" else entries.joinToString("\n")
+    }
+}
