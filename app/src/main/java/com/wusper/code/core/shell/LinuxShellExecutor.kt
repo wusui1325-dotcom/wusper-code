@@ -1,5 +1,6 @@
 package com.wusper.code.core.shell
 
+import com.wusper.code.WusperApp
 import com.wusper.code.data.model.AppSettings
 import com.wusper.code.data.model.PermissionLevel
 import kotlinx.coroutines.Dispatchers
@@ -35,15 +36,11 @@ object ShellSafetyClassifier {
         Regex("""~/""")
     )
 
-    /**
-     * Checks whether a command attempts to reference paths outside the workspace directory.
-     */
     fun attemptsWorkspaceEscape(command: String, workspaceDirPath: String): Boolean {
         val trimmed = command.trim()
         if (escapePatterns.any { it.containsMatchIn(trimmed) }) {
             return true
         }
-        // Check absolute paths that are neither inside workspace nor standard system binaries (/system/bin, /bin, /usr/bin, /dev/null)
         val absPathRegex = Regex("""(?<=^|\s|["'=])(/[a-zA-Z0-9._/\-]+)""")
         val allowedSystemPrefixes = listOf(
             workspaceDirPath.trimEnd('/'),
@@ -63,9 +60,6 @@ object ShellSafetyClassifier {
         return false
     }
 
-    /**
-     * Returns true if the command is considered safe & read-only for AUTO_REVIEW mode.
-     */
     fun isSafeReadOnlyCommand(
         command: String,
         whitelistCsv: String,
@@ -89,9 +83,6 @@ object ShellSafetyClassifier {
         }
     }
 
-    /**
-     * Determines whether execution requires explicit user approval under the current PermissionLevel.
-     */
     fun requiresUserApproval(
         command: String,
         permissionLevel: PermissionLevel,
@@ -107,6 +98,43 @@ object ShellSafetyClassifier {
 
 class LinuxShellExecutor {
 
+    private fun busyboxFile(): File? {
+        val dir = WusperApp.nativeLibDirPath
+        if (dir.isBlank()) return null
+        val f = File(dir, "libbusybox.so")
+        return if (f.exists() && f.canExecute()) f else null
+    }
+
+    /**
+     * Detects direct python / python3 invocations that can execute directly on embedded CPython 3.11.
+     */
+    private fun isDirectPythonInvocation(command: String): Boolean {
+        val t = command.trim()
+        if (!(t == "python" || t == "python3" || t.startsWith("python ") || t.startsWith("python3 "))) {
+            return false
+        }
+        // Avoid intercepting compound shell pipelines (e.g. `python3 a.py | grep foo`)
+        val hasShellOperators = t.contains(" && ") || t.contains(" || ") || t.contains(" | ") || t.contains(" > ")
+        return !hasShellOperators
+    }
+
+    private fun buildBusyboxPreamble(bbPath: String): String {
+        val applets = listOf(
+            "awk", "sed", "tar", "wget", "unzip", "gzip", "gunzip", "bzip2",
+            "grep", "egrep", "fgrep", "find", "xargs", "diff", "patch",
+            "base64", "sha256sum", "md5sum", "sort", "uniq", "tr", "cut",
+            "head", "tail", "wc", "seq", "expr", "realpath", "dirname", "basename",
+            "stat", "du", "df", "tee", "which", "timeout", "printf"
+        )
+        return buildString {
+            append("BUSYBOX=\"$bbPath\"; ")
+            append("busybox() { \"\$BUSYBOX\" \"\$@\"; }; ")
+            for (ap in applets) {
+                append("$ap() { \"\$BUSYBOX\" $ap \"\$@\"; }; ")
+            }
+        }
+    }
+
     suspend fun execute(
         command: String,
         workspaceDir: File,
@@ -115,7 +143,6 @@ class LinuxShellExecutor {
     ): ShellExecutionResult = withContext(Dispatchers.IO) {
         if (!workspaceDir.exists()) workspaceDir.mkdirs()
 
-        // Enforce workspace jail if not FULL_ACCESS
         if (settings.permissionLevel != PermissionLevel.FULL_ACCESS &&
             ShellSafetyClassifier.attemptsWorkspaceEscape(command, workspaceDir.absolutePath)
         ) {
@@ -126,7 +153,6 @@ class LinuxShellExecutor {
             )
         }
 
-        // Enforce network restriction if disabled in settings
         if (!settings.networkAccessEnabled) {
             val netTokens = listOf("curl", "wget", "ping", "nc ", "ssh ", "scp ", "git clone", "git fetch", "git pull", "git push")
             if (netTokens.any { command.lowercase().contains(it) }) {
@@ -138,13 +164,22 @@ class LinuxShellExecutor {
             }
         }
 
+        // Route direct python / python3 commands natively to embedded CPython 3.11!
+        if (isDirectPythonInvocation(command) && EmbeddedPythonRunner.isAvailable()) {
+            val pyRes = EmbeddedPythonRunner.execute(command, workspaceDir)
+            onOutputChunk(pyRes.output)
+            return@withContext pyRes
+        }
+
+        val bb = busyboxFile()
+        val preamble = if (bb != null) buildBusyboxPreamble(bb.absolutePath) else ""
         val shellBin = settings.shellBinaryPath.ifBlank { "/system/bin/sh" }
         val actualShell = if (File(shellBin).exists()) shellBin else "/system/bin/sh"
 
         val wrappedCommand = if (settings.permissionLevel != PermissionLevel.FULL_ACCESS) {
-            "cd \"${workspaceDir.absolutePath}\" && $command"
+            "cd \"${workspaceDir.absolutePath}\" && $preamble $command"
         } else {
-            "cd \"${workspaceDir.absolutePath}\"; $command"
+            "cd \"${workspaceDir.absolutePath}\"; $preamble $command"
         }
 
         try {
@@ -157,6 +192,13 @@ class LinuxShellExecutor {
             env["PWD"] = workspaceDir.absolutePath
             env["WUSPER_WORKSPACE"] = workspaceDir.absolutePath
             env["TMPDIR"] = File(workspaceDir, ".tmp").apply { if (!exists()) mkdirs() }.absolutePath
+            if (bb != null) {
+                env["BUSYBOX"] = bb.absolutePath
+            }
+            if (settings.httpProxyUrl.isNotBlank()) {
+                env["http_proxy"] = settings.httpProxyUrl.trim()
+                env["https_proxy"] = settings.httpProxyUrl.trim()
+            }
             settings.customEnvVarsRaw.lines().forEach { line ->
                 val idx = line.indexOf('=')
                 if (idx > 0) {
@@ -216,25 +258,31 @@ class LinuxShellExecutor {
         }
     }
 
-    /**
-     * Probes local Linux shell capabilities for system context injection.
-     */
     suspend fun inspectEnvironment(workspaceDir: File, settings: AppSettings): String = withContext(Dispatchers.IO) {
+        val bb = busyboxFile()
+        val pyStatus = if (EmbeddedPythonRunner.isAvailable()) {
+            "BUILT-IN NATIVE CPython 3.11 (call directly via `python3 script.py` or `python3 -c '...'`; includes stdlib, requests, pyyaml)"
+        } else {
+            "unavailable"
+        }
+        val bbStatus = if (bb != null) {
+            "BUILT-IN STATIC BusyBox (${bb.absolutePath}) — awk, sed, tar, wget, unzip, grep, find, diff, patch, base64, sha256sum, xargs ready"
+        } else {
+            "system toybox/sh only"
+        }
         val probe = """
             echo "OS: $(uname -srm 2>/dev/null || echo Android-Linux)"
-            echo "SHELL: ${settings.shellBinaryPath}"
             echo "WORKSPACE: ${workspaceDir.absolutePath}"
-            TOOLS=""
-            for bin in sh toybox busybox ls cat grep sed awk find tar gzip unzip curl python3 git sqlite3; do
-                if command -v ${'$'}bin >/dev/null 2>&1; then TOOLS="${'$'}TOOLS ${'$'}bin"; fi
-            done
-            echo "AVAILABLE_BINARIES:${'$'}TOOLS"
         """.trimIndent()
         val res = execute(
             command = probe,
             workspaceDir = workspaceDir,
             settings = settings.copy(permissionLevel = PermissionLevel.WORKSPACE_FULL, commandTimeoutSeconds = 10)
         )
-        res.output.trim()
+        buildString {
+            appendLine(res.output.trim())
+            appendLine("PYTHON3: $pyStatus")
+            appendLine("BUSYBOX: $bbStatus")
+        }.trim()
     }
 }

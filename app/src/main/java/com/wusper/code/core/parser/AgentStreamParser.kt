@@ -111,11 +111,18 @@ class AgentStreamParser {
                 if (parsed != null) {
                     pendingBuffer.delete(0, closeBracket + 1)
                     if (parsed.type == BlockType.DONE) {
-                        // Start discarding everything until </done>
+                        // <done> is the formal final report & completion signal
                         closeCurrentBlockIfOpen()
                         discardedDone = true
+                        val block = AgentBlock(
+                            type = BlockType.DONE,
+                            content = "",
+                            attributes = parsed.attributes,
+                            status = BlockStatus.STREAMING
+                        )
+                        blocks.add(block)
+                        currentBlockIndex = blocks.lastIndex
                         currentTagName = "done"
-                        currentBlockIndex = -1
                     } else {
                         closeCurrentBlockIfOpen()
                         val block = AgentBlock(
@@ -151,7 +158,7 @@ class AgentStreamParser {
 
                 if (matchPos != -1) {
                     val chunk = bufStr.substring(0, matchPos)
-                    if (activeTag != "done") {
+                    if (true) {
                         appendToCurrentBlock(chunk)
                     }
                     pendingBuffer.delete(0, matchPos + matchLen)
@@ -162,13 +169,13 @@ class AgentStreamParser {
                     if (!isFinal && pendingBuffer.length > maxTail) {
                         val safeLen = pendingBuffer.length - maxTail
                         val safeChunk = pendingBuffer.substring(0, safeLen)
-                        if (activeTag != "done") {
+                        if (true) {
                             appendToCurrentBlock(safeChunk)
                         }
                         pendingBuffer.delete(0, safeLen)
                         return
                     } else if (isFinal) {
-                        if (activeTag != "done") {
+                        if (true) {
                             appendToCurrentBlock(pendingBuffer.toString())
                         }
                         pendingBuffer.clear()

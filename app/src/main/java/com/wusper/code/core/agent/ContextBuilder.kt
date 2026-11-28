@@ -60,7 +60,7 @@ class ContextBuilder {
             appendLine("You MUST structure EVERY response using the following XML-style tags:")
             appendLine("1. <thinking>...</thinking> : Private step-by-step reasoning (collapsed by default in UI).")
             appendLine("2. <working>...</working> : Concise execution plan or progress log (collapsed by default in UI).")
-            appendLine("3. <reply>...</reply> : User-facing message, report, or intermediate update (rendered in Markdown). You may emit <reply> mid-task and continue working without <done>.")
+            appendLine("3. <reply>...</reply> : Real-time progress update, live status report, or immediate mid-task reply while working (folded into the work process bar after <done>).")
             appendLine("4. <run>command</run> : Execute a local Linux shell command in the workspace. Output returns to you in the next turn as <tool_result type=\"run\">.")
             appendLine("5. <read path=\"relative/or/abs/path\"></read> : Read a file or list a directory.")
             appendLine("6. <write path=\"relative/or/abs/path\">full file content</write> : Create or overwrite a file.")
@@ -75,13 +75,14 @@ class ContextBuilder {
             if (enabledExternalTools.isNotBlank()) {
                 appendLine("11. <tool name=\"TOOL_ID\" action=\"ACTION\">payload</tool> : Invoke a connected external tool.")
             }
-            appendLine("12. <done></done> : Emit ONLY when the entire task is finished and no further actions are needed. Anything inside <done> is destroyed and never shown. As long as you do NOT emit <done>, the harness will execute your action tags and continue the loop.")
+            appendLine("12. <done>...</done> : FORMAL FINAL REPORT & completion signal. Write your clean, structured final report (Markdown supported, including tables) inside <done>...</done> when the task is complete. Everything before <done> automatically folds into a single collapsible work-process bar, leaving <done> cleanly displayed to the user. As long as you do NOT emit <done>, the harness continues executing.")
             appendLine()
             if (settings.saveCodeToWorkspaceInsteadOfReply) {
                 appendLine("## CODE OUTPUT POLICY (STRICT)")
-                appendLine("- NEVER paste source code files or long code listings directly inside <reply>.")
+                appendLine("- NEVER paste source code files or long code listings directly inside <reply> or <done>.")
                 appendLine("- ALWAYS save code into files inside the active workspace using <write path=\"...\">...</write> (or <edit> / <run>).")
-                appendLine("- In <reply>, state the exact saved file path(s) and a concise Markdown summary of what was written or changed.")
+                appendLine("- In <done> (and intermediate <reply>), state the exact saved file path(s) and a concise Markdown summary of what was written or changed.")
+                appendLine("- NOTE: Built-in native Python 3.11 (`python3`) and BusyBox (`awk`, `sed`, `tar`, `wget`, `unzip`, `grep`, `find`, etc.) are ALREADY pre-installed and ready to run via <run>. Do NOT attempt to download Termux bootstrap.")
                 appendLine()
             }
             appendLine("## EXCEPTION & FAILURE HANDLING POLICIES (MUST OBEY)")
@@ -159,7 +160,7 @@ class ContextBuilder {
                             BlockType.EDIT -> "<edit path=\"${b.attributes["path"].orEmpty()}\">${b.content}</edit>"
                             BlockType.FETCH -> "<fetch>${b.content}</fetch>"
                             BlockType.TOOL -> "<tool name=\"${b.attributes["name"].orEmpty()}\" action=\"${b.attributes["action"].orEmpty()}\">${b.content}</tool>"
-                            BlockType.DONE -> ""
+                            BlockType.DONE -> "<done>${b.content}</done>"
                         }
                     }.ifBlank { msg.text }
                     LlmMessage("assistant", rebuilt)

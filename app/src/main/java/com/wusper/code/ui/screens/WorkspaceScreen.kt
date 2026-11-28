@@ -179,7 +179,7 @@ fun WorkspaceScreen(
                     LazyColumn(
                         state = listState,
                         contentPadding = PaddingValues(
-                            top = 72.dp,
+                            top = 80.dp,
                             bottom = 180.dp,
                             start = 28.dp,
                             end = 28.dp
@@ -202,6 +202,7 @@ fun WorkspaceScreen(
                                     blocks = entry.blocks,
                                     strings = strings,
                                     settings = settings,
+                                    onApproveBlock = { blockId, ok -> vm.approveBlock(blockId, ok) },
                                     onSubmitAsk = { blockId, payload -> vm.submitAskResponse(blockId, payload) }
                                 )
                             }
@@ -407,7 +408,7 @@ private sealed interface TimelineEntry {
     data class FoldedProcess(override val key: String, val blocks: List<AgentBlock>) : TimelineEntry
 }
 
-private val FOLDABLE_TYPES = setOf(BlockType.THINKING, BlockType.WORKING, BlockType.ASK)
+private val FOLDABLE_TYPES = BlockType.entries.filter { it != BlockType.DONE }.toSet()
 
 /**
  * Groups messages into segments delimited by assistant messages with hasDone == true.
@@ -435,7 +436,7 @@ private fun buildTimelineEntries(messages: List<ChatMessage>): List<TimelineEntr
                         entries.add(TimelineEntry.FoldedProcess("fold_$doneAnchorId", foldedBlocks.toList()))
                         insertedFoldBar = true
                     }
-                    val remaining = msg.blocks.filterNot { it.type in FOLDABLE_TYPES || it.type == BlockType.DONE }
+                    val remaining = msg.blocks.filter { it.type == BlockType.DONE && it.content.isNotBlank() }
                     if (remaining.isNotEmpty()) {
                         entries.add(TimelineEntry.Message(msg.copy(blocks = remaining)))
                     }
