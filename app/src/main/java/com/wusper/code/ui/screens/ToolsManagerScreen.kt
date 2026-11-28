@@ -1,5 +1,8 @@
 package com.wusper.code.ui.screens
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -15,11 +18,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import android.content.Intent
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import com.wusper.code.core.auth.GoogleDriveOAuth
+import com.google.android.gms.auth.api.identity.AuthorizationRequest
+import com.google.android.gms.auth.api.identity.Identity
+import com.google.android.gms.common.api.Scope
 import com.wusper.code.data.i18n.AppStrings
 import com.wusper.code.data.i18n.Localization
 import com.wusper.code.data.model.AppLanguage
@@ -41,6 +45,54 @@ fun ToolsManagerScreen(
     val strings = Localization.of(lang)
     var editingTool by remember { mutableStateOf<ToolConfig?>(null) }
     val context = LocalContext.current
+
+    // Native Google Play Services AuthorizationClient launcher (uses Android Package Name + SHA-1 directly!)
+    val googleAuthLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        runCatching {
+            val authResult = Identity.getAuthorizationClient(context)
+                .getAuthorizationResultFromIntent(result.data)
+            val token = authResult.accessToken
+            if (!token.isNullOrBlank()) {
+                vm.onGoogleDriveAccessTokenReceived(token)
+            } else {
+                vm.onGoogleDriveAuthError("No access token returned")
+            }
+        }.onFailure { e ->
+            vm.onGoogleDriveAuthError(e.message ?: "Cancelled")
+        }
+    }
+
+    fun launchNativeGoogleDriveAuth() {
+        val request = AuthorizationRequest.builder()
+            .setRequestedScopes(
+                listOf(
+                    Scope("https://www.googleapis.com/auth/drive.readonly"),
+                    Scope("https://www.googleapis.com/auth/drive.file")
+                )
+            )
+            .build()
+
+        Identity.getAuthorizationClient(context)
+            .authorize(request)
+            .addOnSuccessListener { authResult ->
+                if (authResult.hasResolution()) {
+                    val pi = authResult.pendingIntent
+                    if (pi != null) {
+                        googleAuthLauncher.launch(IntentSenderRequest.Builder(pi.intentSender).build())
+                    }
+                } else {
+                    val token = authResult.accessToken
+                    if (!token.isNullOrBlank()) {
+                        vm.onGoogleDriveAccessTokenReceived(token)
+                    }
+                }
+            }
+            .addOnFailureListener { e ->
+                vm.onGoogleDriveAuthError(e.message ?: "Google Play Services auth failed")
+            }
+    }
 
     val builtins = remember(settings.tools) { settings.tools.filter { it.category == ToolCategory.BUILTIN } }
     val externals = remember(settings.tools) { settings.tools.filter { it.category != ToolCategory.BUILTIN } }
@@ -158,6 +210,10 @@ fun ToolsManagerScreen(
             initial = tool,
             lang = lang,
             strings = strings,
+            onGoogleDriveSignIn = {
+                editingTool = null
+                launchNativeGoogleDriveAuth()
+            },
             onDismiss = { editingTool = null },
             onSave = { updated ->
                 vm.updateTool(updated)
@@ -245,6 +301,7 @@ private fun ToolConfigDialog(
     initial: ToolConfig,
     lang: AppLanguage,
     strings: AppStrings,
+    onGoogleDriveSignIn: () -> Unit,
     onDismiss: () -> Unit,
     onSave: (ToolConfig) -> Unit,
     onDelete: (() -> Unit)?
@@ -296,7 +353,6 @@ private fun ToolConfigDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
                 if (initial.category == ToolCategory.GOOGLE_DRIVE) {
-                    val ctx = LocalContext.current
                     MonoFilledButton(
                         icon = Icons.Rounded.Login,
                         label = when (lang) {
@@ -304,12 +360,7 @@ private fun ToolConfigDialog(
                             AppLanguage.ZH_CN -> "一键登录 Google Drive 账号"
                             AppLanguage.EN -> "Sign in with Google Drive"
                         },
-                        onClick = {
-                            val authIntent = Intent(Intent.ACTION_VIEW, GoogleDriveOAuth.buildAuthUri())
-                            authIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            runCatching { ctx.startActivity(authIntent) }
-                            onDismiss()
-                        }
+                        onClick = onGoogleDriveSignIn
                     )
                 }
                 TextField(

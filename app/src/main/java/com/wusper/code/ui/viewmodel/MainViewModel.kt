@@ -577,6 +577,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+
+    fun onGoogleDriveAccessTokenReceived(accessToken: String) {
+        updateSettings { s ->
+            val updatedTools = s.tools.map { t ->
+                if (t.category == ToolCategory.GOOGLE_DRIVE) {
+                    t.copy(enabled = true, apiKeyOrToken = accessToken)
+                } else t
+            }
+            s.copy(tools = updatedTools)
+        }
+        _uiState.update { it.copy(statusBanner = "Google Drive connected") }
+    }
+
+    fun onGoogleDriveAuthError(error: String) {
+        _uiState.update { it.copy(statusBanner = "Google Drive auth error: $error") }
+    }
+
     fun updateTool(updatedTool: ToolConfig) {
         updateSettings { s ->
             val exists = s.tools.any { it.id == updatedTool.id }
