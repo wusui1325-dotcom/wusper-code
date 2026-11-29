@@ -185,37 +185,94 @@ class ToolExecutor {
         }
     }
 
+    private fun extractDriveSearchTerm(raw: String): String {
+        val t = raw.trim()
+        if (t.isEmpty()) return ""
+        if (t.startsWith("{")) {
+            val parsed = runCatching { Json.parseToJsonElement(t).jsonObject }.getOrNull()
+            if (parsed != null) {
+                return parsed["query"]?.jsonPrimitive?.contentOrNull
+                    ?: parsed["q"]?.jsonPrimitive?.contentOrNull
+                    ?: parsed["name"]?.jsonPrimitive?.contentOrNull
+                    ?: parsed["keyword"]?.jsonPrimitive?.contentOrNull
+                    ?: ""
+            }
+        }
+        return t
+    }
+
     private fun runGoogleDrive(tool: ToolConfig, action: String, payload: String): ToolExecResult {
         val token = tool.apiKeyOrToken.trim()
         if (token.isEmpty()) return ToolExecResult(false, "Google Drive token is not configured in Tools Manager.")
         val base = tool.endpointUrl.ifBlank { "https://www.googleapis.com/drive/v3" }.trimEnd('/')
+        val commonParams = "pageSize=50&supportsAllDrives=true&includeItemsFromAllDrives=true&orderBy=modifiedTime%20desc&fields=files(id,name,mimeType,modifiedTime,size)"
 
         return runCatching {
-            val req = when (action.lowercase()) {
-                "list", "search" -> {
-                    val q = if (payload.isNotBlank()) {
-                        val safe = payload.trim().replace("'", "\\'")
-                        "name contains '$safe' and trashed = false"
-                    } else if (tool.extraParam1.isNotBlank()) {
+            when (action.lowercase()) {
+                "tokeninfo", "whoami", "status" -> {
+                    val url = "https://www.googleapis.com/oauth2/v3/tokeninfo?access_token=${URLEncoder.encode(token, "UTF-8")}"
+                    val req = Request.Builder().url(url).get().build()
+                    http.newCall(req).execute().use { resp ->
+                        val text = resp.body?.string().orEmpty().take(4000)
+                        ToolExecResult(resp.isSuccessful, "HTTP ${resp.code}\n$text")
+                    }
+                }
+                "list" -> {
+                    val q = if (tool.extraParam1.isNotBlank()) {
                         "'${tool.extraParam1.trim()}' in parents and trashed = false"
                     } else {
                         "trashed = false"
                     }
-                    val url = "$base/files?pageSize=20&fields=files(id,name,mimeType,modifiedTime,size)&q=${URLEncoder.encode(q, "UTF-8")}"
-                    Request.Builder().url(url).header("Authorization", "Bearer $token").get().build()
+                    val url = "$base/files?$commonParams&q=${URLEncoder.encode(q, "UTF-8")}"
+                    val req = Request.Builder().url(url).header("Authorization", "Bearer $token").get().build()
+                    http.newCall(req).execute().use { resp ->
+                        val text = resp.body?.string().orEmpty().take(16000)
+                        ToolExecResult(resp.isSuccessful, "HTTP ${resp.code}\n$text")
+                    }
+                }
+                "search" -> {
+                    val term = extractDriveSearchTerm(payload)
+                    val q = when {
+                        term.isBlank() -> "trashed = false"
+                        term.contains(" contains ") || term.contains(" in parents") -> term
+                        else -> {
+                            val words = term.split(Regex("\\s+")).filter { it.isNotBlank() }
+                            val clauses = words.joinToString(" and ") { w ->
+                                val safe = w.replace("'", "\\'")
+                                "(name contains '$safe' or fullText contains '$safe')"
+                            }
+                            "$clauses and trashed = false"
+                        }
+                    }
+                    val url = "$base/files?$commonParams&q=${URLEncoder.encode(q, "UTF-8")}"
+                    val req = Request.Builder().url(url).header("Authorization", "Bearer $token").get().build()
+                    http.newCall(req).execute().use { resp ->
+                        val text = resp.body?.string().orEmpty().take(16000)
+                        ToolExecResult(resp.isSuccessful, "HTTP ${resp.code}\n$text")
+                    }
                 }
                 "read" -> {
-                    val fileId = payload.trim()
-                    val url = "$base/files/$fileId?alt=media"
-                    Request.Builder().url(url).header("Authorization", "Bearer $token").get().build()
+                    val rawId = extractDriveSearchTerm(payload).ifBlank { payload.trim() }
+                    val mediaUrl = "$base/files/$rawId?alt=media&supportsAllDrives=true"
+                    val req = Request.Builder().url(mediaUrl).header("Authorization", "Bearer $token").get().build()
+                    http.newCall(req).execute().use { resp ->
+                        val text = resp.body?.string().orEmpty().take(16000)
+                        if (resp.isSuccessful) {
+                            ToolExecResult(true, "HTTP ${resp.code}\n$text")
+                        } else if (resp.code == 403 && text.contains("fileNotDownloadable", ignoreCase = true)) {
+                            // Native Google Docs / Sheets: export as plain text automatically
+                            val exportUrl = "$base/files/$rawId/export?mimeType=text/plain"
+                            val expReq = Request.Builder().url(exportUrl).header("Authorization", "Bearer $token").get().build()
+                            http.newCall(expReq).execute().use { expResp ->
+                                val expText = expResp.body?.string().orEmpty().take(16000)
+                                ToolExecResult(expResp.isSuccessful, "HTTP ${expResp.code} (exported)\n$expText")
+                            }
+                        } else {
+                            ToolExecResult(false, "HTTP ${resp.code}\n$text")
+                        }
+                    }
                 }
-                else -> {
-                    return ToolExecResult(false, "Unsupported Google Drive action '$action'. Supported: list, search, read.")
-                }
-            }
-            http.newCall(req).execute().use { resp ->
-                val text = resp.body?.string().orEmpty().take(16000)
-                ToolExecResult(resp.isSuccessful, "HTTP ${resp.code}\n$text")
+                else -> ToolExecResult(false, "Unsupported Google Drive action '$action'. Supported: list, search, read, tokeninfo.")
             }
         }.getOrElse { ToolExecResult(false, "Google Drive error: ${it.message}") }
     }

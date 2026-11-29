@@ -54,8 +54,9 @@ fun ToolsManagerScreen(
             val authResult = Identity.getAuthorizationClient(context)
                 .getAuthorizationResultFromIntent(result.data)
             val token = authResult.accessToken
+            val scopes = authResult.grantedScopes.joinToString(", ") { it.substringAfterLast('/') }
             if (!token.isNullOrBlank()) {
-                vm.onGoogleDriveAccessTokenReceived(token)
+                vm.onGoogleDriveAccessTokenReceived(token, scopes)
             } else {
                 vm.onGoogleDriveAuthError("No access token returned")
             }
@@ -84,8 +85,9 @@ fun ToolsManagerScreen(
                     }
                 } else {
                     val token = authResult.accessToken
+                    val scopes = authResult.grantedScopes.joinToString(", ") { it.substringAfterLast('/') }
                     if (!token.isNullOrBlank()) {
-                        vm.onGoogleDriveAccessTokenReceived(token)
+                        vm.onGoogleDriveAccessTokenReceived(token, scopes)
                     }
                 }
             }

@@ -578,7 +578,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
 
-    fun onGoogleDriveAccessTokenReceived(accessToken: String) {
+    fun onGoogleDriveAccessTokenReceived(accessToken: String, grantedScopes: String = "") {
         updateSettings { s ->
             val updatedTools = s.tools.map { t ->
                 if (t.category == ToolCategory.GOOGLE_DRIVE) {
@@ -587,7 +587,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             s.copy(tools = updatedTools)
         }
-        _uiState.update { it.copy(statusBanner = "Google Drive connected") }
+        val scopeInfo = if (grantedScopes.isNotBlank()) " ($grantedScopes)" else ""
+        _uiState.update { it.copy(statusBanner = "Google Drive OK$scopeInfo") }
     }
 
     fun onGoogleDriveAuthError(error: String) {
