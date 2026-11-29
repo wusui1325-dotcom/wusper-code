@@ -34,13 +34,13 @@ object ShellSafetyClassifier {
         "/sdcard", "/storage", "/data/data", "/data/user", "/etc", "/proc", "/sys"
     )
 
-    fun attemptsWorkspaceEscape(command: String, workspaceDirPath: String): Boolean {
+    fun attemptsWorkspaceEscape(command: String, workspaceDirPath: String, nativeLibDirPath: String = ""): Boolean {
         val trimmed = command.trim()
         if (escapePatterns.any { it.containsMatchIn(trimmed) }) {
             return true
         }
         val wsPrefix = workspaceDirPath.trimEnd('/')
-        val nativeLibPrefix = WusperApp.nativeLibDirPath.trimEnd('/')
+        val nativeLibPrefix = nativeLibDirPath.trimEnd('/')
         val allowedPrefixes = listOfNotNull(
             wsPrefix.takeIf { it.isNotEmpty() },
             nativeLibPrefix.takeIf { it.isNotEmpty() },
@@ -149,7 +149,7 @@ class LinuxShellExecutor {
         if (!workspaceDir.exists()) workspaceDir.mkdirs()
 
         if (settings.permissionLevel != PermissionLevel.FULL_ACCESS &&
-            ShellSafetyClassifier.attemptsWorkspaceEscape(command, workspaceDir.absolutePath)
+            ShellSafetyClassifier.attemptsWorkspaceEscape(command, workspaceDir.absolutePath, WusperApp.nativeLibDirPath)
         ) {
             return@withContext ShellExecutionResult(
                 exitCode = 126,
