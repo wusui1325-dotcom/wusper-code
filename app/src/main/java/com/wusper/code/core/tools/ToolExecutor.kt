@@ -293,7 +293,7 @@ class ToolExecutor {
     }
 
     private fun runGitHub(tool: ToolConfig, action: String, payload: String): ToolExecResult {
-        val token = overrideToken
+        val token = tool.apiKeyOrToken.trim()
         if (token.isEmpty()) return ToolExecResult(false, "GitHub PAT is not configured in Tools Manager.")
         val base = tool.endpointUrl.ifBlank { "https://api.github.com" }.trimEnd('/')
 
