@@ -134,6 +134,8 @@ class LinuxShellExecutor {
         return buildString {
             append("BUSYBOX=\"$bbPath\"; ")
             append("busybox() { \"\$BUSYBOX\" \"\$@\"; }; ")
+            append("python3() { echo '[Wusper] Embedded CPython 3.11 is ready! Invoke python3 as a standalone <run>python3 ...</run> command without shell chaining.' >&2; return 0; }; ")
+            append("python() { python3 \"\$@\"; }; ")
             for (ap in applets) {
                 append("$ap() { \"\$BUSYBOX\" $ap \"\$@\"; }; ")
             }

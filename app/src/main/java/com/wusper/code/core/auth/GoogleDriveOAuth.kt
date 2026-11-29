@@ -1,6 +1,12 @@
 package com.wusper.code.core.auth
 
+import android.content.Context
 import android.net.Uri
+import com.google.android.gms.auth.GoogleAuthUtil
+import com.google.android.gms.auth.api.identity.AuthorizationRequest
+import com.google.android.gms.auth.api.identity.Identity
+import com.google.android.gms.common.api.Scope
+import com.google.android.gms.tasks.Tasks
 import android.util.Base64
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -122,5 +128,30 @@ object GoogleDriveOAuth {
                 access
             }
         }
+    }
+
+    /**
+     * Clears any stale cached token in Google Play Services (fixes Play Services returning
+     * cached expired access tokens on re-login) and requests a fresh token silently.
+     */
+    fun clearCachedToken(context: Context, staleToken: String) {
+        if (staleToken.isBlank()) return
+        runCatching { GoogleAuthUtil.clearToken(context, staleToken) }
+    }
+
+    fun clearAndRefreshPlayServicesTokenBlocking(context: Context, staleToken: String): String? {
+        clearCachedToken(context, staleToken)
+        return runCatching {
+            val req = AuthorizationRequest.builder()
+                .setRequestedScopes(
+                    listOf(
+                        Scope("https://www.googleapis.com/auth/drive.readonly"),
+                        Scope("https://www.googleapis.com/auth/drive.file")
+                    )
+                )
+                .build()
+            val res = Tasks.await(Identity.getAuthorizationClient(context).authorize(req), 15, TimeUnit.SECONDS)
+            if (!res.hasResolution()) res.accessToken?.takeIf { it.isNotBlank() } else null
+        }.getOrNull()
     }
 }

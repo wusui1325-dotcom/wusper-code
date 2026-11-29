@@ -24,6 +24,10 @@ import androidx.compose.ui.unit.dp
 import com.google.android.gms.auth.api.identity.AuthorizationRequest
 import com.google.android.gms.auth.api.identity.Identity
 import com.google.android.gms.common.api.Scope
+import com.wusper.code.core.auth.GoogleDriveOAuth
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.wusper.code.data.i18n.AppStrings
 import com.wusper.code.data.i18n.Localization
 import com.wusper.code.data.model.AppLanguage
@@ -45,6 +49,7 @@ fun ToolsManagerScreen(
     val strings = Localization.of(lang)
     var editingTool by remember { mutableStateOf<ToolConfig?>(null) }
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
 
     // Native Google Play Services AuthorizationClient launcher (uses Android Package Name + SHA-1 directly!)
     val googleAuthLauncher = rememberLauncherForActivityResult(
@@ -66,34 +71,43 @@ fun ToolsManagerScreen(
     }
 
     fun launchNativeGoogleDriveAuth() {
-        val request = AuthorizationRequest.builder()
-            .setRequestedScopes(
-                listOf(
-                    Scope("https://www.googleapis.com/auth/drive.readonly"),
-                    Scope("https://www.googleapis.com/auth/drive.file")
-                )
-            )
-            .build()
-
-        Identity.getAuthorizationClient(context)
-            .authorize(request)
-            .addOnSuccessListener { authResult ->
-                if (authResult.hasResolution()) {
-                    val pi = authResult.pendingIntent
-                    if (pi != null) {
-                        googleAuthLauncher.launch(IntentSenderRequest.Builder(pi.intentSender).build())
-                    }
-                } else {
-                    val token = authResult.accessToken
-                    val scopes = authResult.grantedScopes.joinToString(", ") { it.substringAfterLast('/') }
-                    if (!token.isNullOrBlank()) {
-                        vm.onGoogleDriveAccessTokenReceived(token, scopes)
-                    }
+        scope.launch {
+            val oldToken = settings.tools.firstOrNull { it.category == ToolCategory.GOOGLE_DRIVE }?.apiKeyOrToken.orEmpty()
+            // Evict stale Play Services token cache first so authorize() mints a fresh non-expired token!
+            if (oldToken.isNotBlank()) {
+                withContext(Dispatchers.IO) {
+                    GoogleDriveOAuth.clearCachedToken(context, oldToken)
                 }
             }
-            .addOnFailureListener { e ->
-                vm.onGoogleDriveAuthError(e.message ?: "Google Play Services auth failed")
-            }
+            val request = AuthorizationRequest.builder()
+                .setRequestedScopes(
+                    listOf(
+                        Scope("https://www.googleapis.com/auth/drive.readonly"),
+                        Scope("https://www.googleapis.com/auth/drive.file")
+                    )
+                )
+                .build()
+
+            Identity.getAuthorizationClient(context)
+                .authorize(request)
+                .addOnSuccessListener { authResult ->
+                    if (authResult.hasResolution()) {
+                        val pi = authResult.pendingIntent
+                        if (pi != null) {
+                            googleAuthLauncher.launch(IntentSenderRequest.Builder(pi.intentSender).build())
+                        }
+                    } else {
+                        val token = authResult.accessToken
+                        val scopes = authResult.grantedScopes.joinToString(", ") { it.substringAfterLast('/') }
+                        if (!token.isNullOrBlank()) {
+                            vm.onGoogleDriveAccessTokenReceived(token, scopes)
+                        }
+                    }
+                }
+                .addOnFailureListener { e ->
+                    vm.onGoogleDriveAuthError(e.message ?: "Google Play Services auth failed")
+                }
+        }
     }
 
     val builtins = remember(settings.tools) { settings.tools.filter { it.category == ToolCategory.BUILTIN } }

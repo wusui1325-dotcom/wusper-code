@@ -1,5 +1,7 @@
 package com.wusper.code.core.tools
 
+import com.wusper.code.WusperApp
+import com.wusper.code.core.auth.GoogleDriveOAuth
 import com.wusper.code.data.model.AppSettings
 import com.wusper.code.data.model.PermissionLevel
 import com.wusper.code.data.model.ToolCategory
@@ -202,7 +204,20 @@ class ToolExecutor {
     }
 
     private fun runGoogleDrive(tool: ToolConfig, action: String, payload: String): ToolExecResult {
-        val token = tool.apiKeyOrToken.trim()
+        val first = runGoogleDriveWithToken(tool, action, payload, tool.apiKeyOrToken.trim())
+        if (!first.ok && first.output.startsWith("HTTP 401")) {
+            val fresh = runCatching {
+                GoogleDriveOAuth.clearAndRefreshPlayServicesTokenBlocking(WusperApp.appContext, tool.apiKeyOrToken.trim())
+            }.getOrNull()
+            if (!fresh.isNullOrBlank() && fresh != tool.apiKeyOrToken.trim()) {
+                return runGoogleDriveWithToken(tool, action, payload, fresh)
+            }
+        }
+        return first
+    }
+
+    private fun runGoogleDriveWithToken(tool: ToolConfig, action: String, payload: String, overrideToken: String): ToolExecResult {
+        val token = overrideToken
         if (token.isEmpty()) return ToolExecResult(false, "Google Drive token is not configured in Tools Manager.")
         val base = tool.endpointUrl.ifBlank { "https://www.googleapis.com/drive/v3" }.trimEnd('/')
         val commonParams = "pageSize=50&supportsAllDrives=true&includeItemsFromAllDrives=true&orderBy=modifiedTime%20desc&fields=files(id,name,mimeType,modifiedTime,size)"
@@ -278,7 +293,7 @@ class ToolExecutor {
     }
 
     private fun runGitHub(tool: ToolConfig, action: String, payload: String): ToolExecResult {
-        val token = tool.apiKeyOrToken.trim()
+        val token = overrideToken
         if (token.isEmpty()) return ToolExecResult(false, "GitHub PAT is not configured in Tools Manager.")
         val base = tool.endpointUrl.ifBlank { "https://api.github.com" }.trimEnd('/')
 
