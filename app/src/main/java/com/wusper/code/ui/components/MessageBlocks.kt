@@ -222,7 +222,7 @@ private fun RenderSingleAgentBlock(
             onSubmitResponse = { payload -> onSubmitAsk(block.id, payload) }
         )
 
-        BlockType.READ, BlockType.WRITE, BlockType.EDIT, BlockType.FETCH, BlockType.TOOL, BlockType.ENV, BlockType.GITHUB -> {
+        BlockType.READ, BlockType.WRITE, BlockType.EDIT, BlockType.FETCH, BlockType.TOOL, BlockType.ENV, BlockType.GITHUB, BlockType.PYTHON -> {
             val (icon, title, sub) = when (block.type) {
                 BlockType.READ -> Triple(Icons.Rounded.Description, strings.actionRead, block.attributes["path"].orEmpty().ifBlank { block.content })
                 BlockType.WRITE -> Triple(Icons.Rounded.EditNote, strings.actionWrite, block.attributes["path"].orEmpty())
@@ -242,6 +242,11 @@ private fun RenderSingleAgentBlock(
                     Icons.Rounded.Code,
                     "GitHub",
                     block.attributes["action"].orEmpty().ifBlank { block.content.lines().firstOrNull().orEmpty() }
+                )
+                BlockType.PYTHON -> Triple(
+                    Icons.Rounded.Terminal,
+                    "Python 3.11",
+                    block.content.lines().firstOrNull().orEmpty()
                 )
                 else -> Triple(Icons.Rounded.Build, strings.actionGeneric, "")
             }

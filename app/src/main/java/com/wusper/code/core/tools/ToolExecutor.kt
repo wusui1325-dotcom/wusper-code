@@ -119,13 +119,33 @@ class ToolExecutor {
         resolved.fold(
             onSuccess = { file ->
                 if (!file.exists()) return@withContext ToolExecResult(false, "File not found: $path")
-                val original = file.readText()
-                if (!original.contains(oldSnippet)) {
-                    return@withContext ToolExecResult(false, "Target snippet not found in $path")
+                val original = file.readText().replace("\r\n", "\n")
+                val normOld = oldSnippet.replace("\r\n", "\n")
+                val normNew = newSnippet.replace("\r\n", "\n")
+                if (original.contains(normOld)) {
+                    file.writeText(original.replaceFirst(normOld, normNew))
+                    return@withContext ToolExecResult(true, "Successfully edited $path")
                 }
-                val updated = original.replaceFirst(oldSnippet, newSnippet)
-                file.writeText(updated)
-                ToolExecResult(true, "Successfully edited $path")
+                // Fallback: line-by-line trimmed-right whitespace match
+                val origLines = original.lines()
+                val oldLines = normOld.lines().map { it.trimEnd() }
+                if (oldLines.isNotEmpty() && oldLines.size <= origLines.size) {
+                    for (start in 0..(origLines.size - oldLines.size)) {
+                        var allMatch = true
+                        for (j in oldLines.indices) {
+                            if (origLines[start + j].trimEnd() != oldLines[j]) {
+                                allMatch = false
+                                break
+                            }
+                        }
+                        if (allMatch) {
+                            val rebuilt = origLines.take(start) + normNew.lines() + origLines.drop(start + oldLines.size)
+                            file.writeText(rebuilt.joinToString("\n"))
+                            return@withContext ToolExecResult(true, "Successfully edited $path (normalized whitespace match at line ${start + 1})")
+                        }
+                    }
+                }
+                ToolExecResult(false, "Target snippet not found in $path (${origLines.size} lines). Read the file first or use <write> to overwrite cleanly.")
             },
             onFailure = { ToolExecResult(false, it.message ?: "Invalid path") }
         )

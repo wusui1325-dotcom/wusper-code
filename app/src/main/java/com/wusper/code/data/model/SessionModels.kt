@@ -25,6 +25,7 @@ enum class BlockType {
     TOOL,
     ENV,
     GITHUB,
+    PYTHON,
     DONE
 }
 

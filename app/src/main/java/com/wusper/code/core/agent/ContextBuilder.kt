@@ -106,7 +106,8 @@ class ContextBuilder {
             appendLine("## ENVIRONMENT CHEATSHEET (READY IMMEDIATELY — DO NOT PROBE)")
             appendLine("- Active Working Directory (cwd): ${workspaceDir.absolutePath} (every <run> starts here automatically).")
             appendLine("- Python 3.11 (BUILT-IN NATIVE CPython via Chaquopy — stdlib, unittest, json, sqlite3, requests, pyyaml ready):")
-            appendLine("  * Run scripts: <run>python3 script.py arg1 arg2</run>")
+            appendLine("  * PREFERRED for multi-line code: <python>...raw python3 code...</python> (zero shell-escaping issues!)")
+            appendLine("  * Run scripts/tests: <run>python3 script.py arg1</run> or <run>python3 -m unittest discover -v</run> (cd &&, heredocs, and subprocess.run([\"python3\", ...]) all work!)")
             appendLine("  * Run inline:  <run>python3 -c 'print(1+1)'</run>")
             appendLine("  * Run tests:   <run>python3 -m unittest discover -v</run>")
             appendLine("  * IMPORTANT: Invoke python3 as a STANDALONE command in <run> (do NOT chain with &&, ;, or | in the same <run>). stdout+stderr are merged automatically and edited workspace .py modules reload automatically.")
@@ -184,6 +185,7 @@ class ContextBuilder {
                             BlockType.TOOL -> "<tool name=\"${b.attributes["name"].orEmpty()}\" action=\"${b.attributes["action"].orEmpty()}\">${b.content}</tool>"
                             BlockType.ENV -> "<env>${b.content}</env>"
                             BlockType.GITHUB -> "<github>${b.content}</github>"
+                            BlockType.PYTHON -> if (settings.tokenSaverMode) "<python>[ran ${b.content.length} chars]</python>" else "<python>${b.content}</python>"
                             BlockType.DONE -> "<done>${b.content}</done>"
                         }
                     }.joinToString("\n").ifBlank { msg.text.ifBlank { "(step completed)" } }

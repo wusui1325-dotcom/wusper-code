@@ -3,6 +3,7 @@ import io
 import os
 import runpy
 import shlex
+import subprocess
 import sys
 import traceback
 from contextlib import redirect_stdout, redirect_stderr
@@ -28,7 +29,6 @@ def _evict_workspace_modules(workspace_dir: str) -> None:
 
 
 def _strip_shell_redirections(tokens: list) -> list:
-    """Strips harmless shell redirection tokens like 2>&1 or 1>&2 if the AI included them."""
     cleaned = []
     for tok in tokens:
         if tok in ("2>&1", "1>&2", ">&2", "&>"):
@@ -37,11 +37,107 @@ def _strip_shell_redirections(tokens: list) -> list:
     return cleaned
 
 
+_ORIG_SUBPROCESS_RUN = subprocess.run
+
+
+def _patched_subprocess_run(args, *pargs, **kwargs):
+    """
+    Allows Python test scripts that call `subprocess.run(["python3", "app.py", ...])`
+    to work natively on Android without requiring an external python3 binary on $PATH!
+    """
+    cmd_list = None
+    if isinstance(args, (list, tuple)) and len(args) > 0:
+        cmd_list = [str(x) for x in args]
+    elif isinstance(args, str) and kwargs.get("shell"):
+        try:
+            cmd_list = shlex.split(args)
+        except Exception:
+            cmd_list = None
+
+    if cmd_list and cmd_list[0] in ("python", "python3", sys.executable):
+        cwd = kwargs.get("cwd") or os.getcwd()
+        env = kwargs.get("env")
+        raw_args = " ".join(shlex.quote(a) for a in cmd_list[1:])
+        rc, out = run_python_command(raw_args, cwd, env)
+        as_text = bool(kwargs.get("text") or kwargs.get("universal_newlines") or kwargs.get("encoding"))
+        stdout_val = out if as_text else out.encode("utf-8")
+        stderr_val = "" if as_text else b""
+        if kwargs.get("check") and rc != 0:
+            raise subprocess.CalledProcessError(rc, args, output=stdout_val, stderr=stderr_val)
+        return subprocess.CompletedProcess(args=args, returncode=rc, stdout=stdout_val, stderr=stderr_val)
+
+    return _ORIG_SUBPROCESS_RUN(args, *pargs, **kwargs)
+
+
+def run_python_code(code: str, workspace_dir: str, extra_env: dict = None) -> tuple:
+    """
+    Directly executes a multi-line Python 3 code block (for <python> tags and heredocs)
+    inside workspace_dir without any shell quoting issues.
+    """
+    stdout_buf = io.StringIO()
+    stderr_buf = io.StringIO()
+    old_cwd = os.getcwd()
+    old_argv = list(sys.argv)
+    old_path = list(sys.path)
+    old_env = {}
+    exit_code = 0
+
+    if extra_env:
+        for k, v in dict(extra_env).items():
+            old_env[k] = os.environ.get(k)
+            os.environ[str(k)] = str(v)
+
+    subprocess.run = _patched_subprocess_run
+    try:
+        if workspace_dir and os.path.isdir(workspace_dir):
+            os.chdir(workspace_dir)
+            if workspace_dir not in sys.path:
+                sys.path.insert(0, workspace_dir)
+            _evict_workspace_modules(workspace_dir)
+
+        clean_code = (code or "").replace("\r\n", "\n")
+        sys.argv = ["<wusper_python>"]
+        ns = {"__name__": "__main__", "__file__": os.path.join(workspace_dir or ".", "<wusper_python>.py")}
+        with redirect_stdout(stdout_buf), redirect_stderr(stderr_buf):
+            exec(compile(clean_code, "<wusper_python>", "exec"), ns, ns)
+    except SystemExit as e:
+        if e.code is None:
+            exit_code = 0
+        elif isinstance(e.code, bool):
+            exit_code = 1 if e.code else 0
+        elif isinstance(e.code, int):
+            exit_code = int(e.code)
+        else:
+            stderr_buf.write(str(e.code) + "\n")
+            exit_code = 1
+    except Exception:
+        exit_code = 1
+        stderr_buf.write(traceback.format_exc())
+    finally:
+        subprocess.run = _ORIG_SUBPROCESS_RUN
+        sys.argv = old_argv
+        sys.path = old_path
+        for k, prev in old_env.items():
+            if prev is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = prev
+        try:
+            os.chdir(old_cwd)
+        except Exception:
+            pass
+
+    out = stdout_buf.getvalue()
+    err = stderr_buf.getvalue()
+    combined = out + (("\n" if out and err else "") + err if err else "")
+    return int(exit_code), str(combined or "(no output)")
+
+
 def run_python_command(raw_args: str, workspace_dir: str, extra_env: dict = None) -> tuple:
     """
     Executes a python3 CLI-style invocation (e.g. '-c "..."', '-m unittest', 'script.py arg1')
     inside workspace_dir using Wusper Code's embedded CPython 3.11 runtime.
-    Always returns (int exit_code, str combined_output) — never a Python bool!
+    Always returns (int exit_code, str combined_output).
     """
     stdout_buf = io.StringIO()
     stderr_buf = io.StringIO()
@@ -55,6 +151,7 @@ def run_python_command(raw_args: str, workspace_dir: str, extra_env: dict = None
             old_env[k] = os.environ.get(k)
             os.environ[str(k)] = str(v)
 
+    subprocess.run = _patched_subprocess_run
     try:
         if workspace_dir and os.path.isdir(workspace_dir):
             os.chdir(workspace_dir)
@@ -62,7 +159,8 @@ def run_python_command(raw_args: str, workspace_dir: str, extra_env: dict = None
                 sys.path.insert(0, workspace_dir)
             _evict_workspace_modules(workspace_dir)
 
-        tokens = _strip_shell_redirections(shlex.split(raw_args) if raw_args.strip() else [])
+        clean_args = (raw_args or "").replace("\r\n", "\n").strip()
+        tokens = _strip_shell_redirections(shlex.split(clean_args) if clean_args else [])
         if not tokens or tokens[0] in ("-V", "--version"):
             return 0, f"Python {sys.version}"
 
@@ -94,7 +192,6 @@ def run_python_command(raw_args: str, workspace_dir: str, extra_env: dict = None
         if e.code is None:
             exit_code = 0
         elif isinstance(e.code, bool):
-            # Must check bool BEFORE int in Python (bool is a subclass of int; Chaquopy rejects bool->Int!)
             exit_code = 1 if e.code else 0
         elif isinstance(e.code, int):
             exit_code = int(e.code)
@@ -105,6 +202,7 @@ def run_python_command(raw_args: str, workspace_dir: str, extra_env: dict = None
         exit_code = 1
         stderr_buf.write(traceback.format_exc())
     finally:
+        subprocess.run = _ORIG_SUBPROCESS_RUN
         sys.argv = old_argv
         sys.path = old_path
         for k, prev in old_env.items():

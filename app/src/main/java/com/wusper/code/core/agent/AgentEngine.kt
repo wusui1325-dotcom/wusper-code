@@ -3,6 +3,7 @@ package com.wusper.code.core.agent
 import com.wusper.code.core.llm.LlmClient
 import com.wusper.code.core.llm.LlmMessage
 import com.wusper.code.core.parser.AgentStreamParser
+import com.wusper.code.core.shell.EmbeddedPythonRunner
 import com.wusper.code.core.shell.LinuxShellExecutor
 import com.wusper.code.core.shell.ShellSafetyClassifier
 import com.wusper.code.core.tools.GitHubAgentClient
@@ -157,6 +158,42 @@ class AgentEngine(
                 currentCoroutineContext().ensureActive()
                 val block = parsedBlocks[i]
                 when (block.type) {
+                    BlockType.PYTHON -> {
+                        executedAnyAction = true
+                        val curSettings = settingsProvider()
+                        val approved = if (curSettings.permissionLevel == PermissionLevel.ALWAYS_REVIEW) {
+                            awaitApproval(block, "Execute embedded Python 3.11 code") { b ->
+                                parsedBlocks[i] = b
+                                history[assistantIndex] = history[assistantIndex].copy(blocks = parsedBlocks.toList())
+                                onHistoryUpdated(history.toList())
+                            }
+                        } else true
+
+                        if (!approved) {
+                            parsedBlocks[i] = block.copy(status = BlockStatus.REJECTED, output = "User rejected Python execution.")
+                            history[assistantIndex] = history[assistantIndex].copy(blocks = parsedBlocks.toList())
+                            onHistoryUpdated(history.toList())
+                            toolFeedbackParts.add("<tool_result type=\"python\" ok=\"false\">User rejected Python execution.</tool_result>")
+                        } else {
+                            parsedBlocks[i] = block.copy(status = BlockStatus.RUNNING, output = "Running Python 3.11...")
+                            history[assistantIndex] = history[assistantIndex].copy(blocks = parsedBlocks.toList())
+                            onHistoryUpdated(history.toList())
+                            val res = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                EmbeddedPythonRunner.executeCode(block.content, workspaceDir, activeSessionEnv.toMap())
+                            }
+                            val safeOut = if (curSettings.redactSecretsFromToolOutput) redactSecrets(res.output) else res.output
+                            parsedBlocks[i] = block.copy(
+                                status = if (res.exitCode == 0) BlockStatus.COMPLETED else BlockStatus.FAILED,
+                                output = safeOut,
+                                exitCode = res.exitCode,
+                                finishedAtMs = System.currentTimeMillis()
+                            )
+                            history[assistantIndex] = history[assistantIndex].copy(blocks = parsedBlocks.toList())
+                            onHistoryUpdated(history.toList())
+                            toolFeedbackParts.add("<tool_result type=\"python\" exit_code=\"${res.exitCode}\">\n$safeOut\n</tool_result>")
+                        }
+                    }
+
                     BlockType.RUN -> {
                         executedAnyAction = true
                         val updated = handleRunBlock(

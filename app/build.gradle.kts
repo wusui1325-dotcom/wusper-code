@@ -85,6 +85,10 @@ chaquopy {
         pip {
             install("requests")
             install("pyyaml")
+            install("beautifulsoup4")
+            install("python-dateutil")
+            install("tabulate")
+            install("markdown")
         }
     }
 }

@@ -52,15 +52,12 @@ object ShellSafetyClassifier {
             "/tmp"
         )
 
-        // Only inspect tokens that actually look like sensitive absolute filesystem paths (not URLs or sed /a/b/)
         val absPathRegex = Regex("""(?<=^|\s|["'=])(/[a-zA-Z0-9._/\-]+)""")
         for (match in absPathRegex.findAll(trimmed)) {
             val path = match.groupValues[1]
-            // Ignore allowed workspace / system / nativeLib prefixes
             if (allowedPrefixes.any { prefix -> path == prefix || path.startsWith("$prefix/") }) {
                 continue
             }
-            // Only flag if it targets a real outside filesystem root
             if (sensitiveRoots.any { root -> path == root || path.startsWith("$root/") }) {
                 return true
             }
@@ -113,28 +110,94 @@ class LinuxShellExecutor {
         return if (f.exists() && f.canExecute()) f else null
     }
 
-    private fun isDirectPythonInvocation(command: String): Boolean {
-        val t = command.trim()
-        if (!(t == "python" || t == "python3" || t.startsWith("python ") || t.startsWith("python3 "))) {
-            return false
+    /**
+     * Smart Python router: handles standalone python3, heredocs (`python3 - << 'EOF'`),
+     * `cd subdir && python3 ...`, inline `KEY=VAL python3 ...`, and `python3 a.py && python3 b.py`!
+     */
+    private fun tryRunAsEmbeddedPython(
+        command: String,
+        workspaceDir: File,
+        extraEnv: Map<String, String>
+    ): ShellExecutionResult? {
+        if (!EmbeddedPythonRunner.isAvailable()) return null
+        val trimmed = command.replace("\r\n", "\n").trim()
+
+        // 1. Handle heredoc: `python3 - << 'EOF'\n...\nEOF` or `python3 << EOF\n...\nEOF`
+        val heredocRegex = Regex("""^(?:cd\s+([^\s&;]+)\s*&&\s*)?(?:python3|python)\s*(?:-\s*)?<<-?\s*['"]?([A-Za-z0-9_]+)['"]?\s*\n([\s\S]*?)\n\2\s*$""")
+        val hdMatch = heredocRegex.find(trimmed)
+        if (hdMatch != null) {
+            val sub = hdMatch.groupValues[1].trim('"', '\'')
+            val workDir = if (sub.isNotBlank()) resolveSubDir(workspaceDir, sub) else workspaceDir
+            return EmbeddedPythonRunner.executeCode(hdMatch.groupValues[3], workDir, extraEnv)
         }
-        val hasShellOperators = t.contains(" && ") || t.contains(" || ") || t.contains(" | ") ||
-            t.contains(" > ") || t.contains(" >> ") || t.contains(";") || t.contains("\n")
-        return !hasShellOperators
+
+        // 2. Reject pipes/redirects/subshells (except harmless 2>&1)
+        val no2to1 = trimmed.replace("2>&1", "").replace("1>&2", "").trim()
+        if (no2to1.contains(" | ") || no2to1.contains(" > ") || no2to1.contains(" >> ") || no2to1.contains("\n")) {
+            return null
+        }
+
+        // 3. Support chained `cd dir && KEY=VAL python3 ... && python3 ...`
+        val parts = no2to1.split(Regex("""\s*&&\s*""")).map { it.trim() }.filter { it.isNotEmpty() }
+        if (parts.isEmpty()) return null
+
+        var curDir = workspaceDir
+        val inlineEnv = extraEnv.toMutableMap()
+        val pyCommands = mutableListOf<Pair<File, String>>()
+
+        for (part in parts) {
+            if (part.startsWith("cd ")) {
+                val target = part.removePrefix("cd ").trim().trim('"', '\'')
+                curDir = resolveSubDir(curDir, target)
+                continue
+            }
+            var rem = part
+            val envPrefix = Regex("""^([A-Za-z_][A-Za-z0-9_]*)=("[^"]*"|'[^']*'|[^\s]+)\s+""")
+            while (true) {
+                val em = envPrefix.find(rem) ?: break
+                inlineEnv[em.groupValues[1]] = em.groupValues[2].trim('"', '\'')
+                rem = rem.substring(em.range.last + 1).trimStart()
+            }
+            if (rem == "python" || rem == "python3" || rem.startsWith("python ") || rem.startsWith("python3 ")) {
+                pyCommands.add(curDir to rem)
+            } else {
+                // Contains a non-python shell command; let /system/bin/sh handle it
+                return null
+            }
+        }
+
+        if (pyCommands.isEmpty()) return null
+
+        val combinedOut = StringBuilder()
+        for ((dir, pyCmd) in pyCommands) {
+            val res = EmbeddedPythonRunner.execute(pyCmd, dir, inlineEnv)
+            if (combinedOut.isNotEmpty()) combinedOut.append("\n")
+            combinedOut.append(res.output)
+            if (res.exitCode != 0) {
+                return ShellExecutionResult(exitCode = res.exitCode, output = combinedOut.toString())
+            }
+        }
+        return ShellExecutionResult(exitCode = 0, output = combinedOut.toString())
+    }
+
+    private fun resolveSubDir(base: File, rel: String): File {
+        val candidate = if (rel.startsWith("/")) File(rel) else File(base, rel)
+        return if (candidate.exists() && candidate.isDirectory) candidate else base
     }
 
     private fun buildBusyboxPreamble(bbPath: String): String {
+        // Only alias external utilities (never override mksh shell builtins like printf/which/test!)
         val applets = listOf(
             "awk", "sed", "tar", "wget", "unzip", "gzip", "gunzip", "bzip2",
             "grep", "egrep", "fgrep", "find", "xargs", "diff", "patch",
             "base64", "sha256sum", "md5sum", "sort", "uniq", "tr", "cut",
             "head", "tail", "wc", "seq", "expr", "realpath", "dirname", "basename",
-            "stat", "du", "df", "tee", "which", "timeout", "printf"
+            "stat", "du", "df", "tee", "timeout"
         )
         return buildString {
             append("BUSYBOX=\"$bbPath\"; ")
             append("busybox() { \"\$BUSYBOX\" \"\$@\"; }; ")
-            append("python3() { echo '[Wusper] Embedded CPython 3.11 is ready! Invoke python3 as a standalone <run>python3 ...</run> command without shell chaining.' >&2; return 0; }; ")
+            append("python3() { echo '[Wusper] Use <python>...</python> or standalone <run>python3 ...</run> (do not pipe python3 inside sh).' >&2; return 127; }; ")
             append("python() { python3 \"\$@\"; }; ")
             for (ap in applets) {
                 append("$ap() { \"\$BUSYBOX\" $ap \"\$@\"; }; ")
@@ -172,10 +235,11 @@ class LinuxShellExecutor {
             }
         }
 
-        if (isDirectPythonInvocation(command) && EmbeddedPythonRunner.isAvailable()) {
-            val pyRes = EmbeddedPythonRunner.execute(command, workspaceDir, extraEnv)
-            onOutputChunk(pyRes.output)
-            return@withContext pyRes
+        // Smart embedded Python 3.11 execution (handles standalone, cd &&, heredocs, KEY=VAL, chained &&)
+        val pyResult = tryRunAsEmbeddedPython(command, workspaceDir, extraEnv)
+        if (pyResult != null) {
+            onOutputChunk(pyResult.output)
+            return@withContext pyResult
         }
 
         val bb = busyboxFile()
@@ -214,7 +278,6 @@ class LinuxShellExecutor {
                     if (k.isNotEmpty()) env[k] = v
                 }
             }
-
             extraEnv.forEach { (k, v) -> if (k.isNotBlank()) env[k] = v }
 
             val process = pb.start()
@@ -270,7 +333,7 @@ class LinuxShellExecutor {
     suspend fun inspectEnvironment(workspaceDir: File, settings: AppSettings): String = withContext(Dispatchers.IO) {
         val bb = busyboxFile()
         val pyStatus = if (EmbeddedPythonRunner.isAvailable()) {
-            "READY — Built-in native CPython 3.11 (stdlib + requests + pyyaml)"
+            "READY — Built-in native CPython 3.11 (stdlib + requests + pyyaml + beautifulsoup4 + tabulate + python-dateutil + markdown)"
         } else {
             "unavailable"
         }
