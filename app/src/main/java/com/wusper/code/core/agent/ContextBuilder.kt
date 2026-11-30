@@ -111,6 +111,8 @@ class ContextBuilder {
             appendLine("  * Run inline:  <run>python3 -c 'print(1+1)'</run>")
             appendLine("  * Run tests:   <run>python3 -m unittest discover -v</run>")
             appendLine("  * IMPORTANT: Invoke python3 as a STANDALONE command in <run> (do NOT chain with &&, ;, or | in the same <run>). stdout+stderr are merged automatically and edited workspace .py modules reload automatically.")
+            appendLine("- Node.js v20 (BUILT-IN NATIVE aarch64 V8 runtime): run `<run>node --check file.js</run>`, `<run>node script.js</run>`, `<run>node -e '...'</run>` directly!")
+            appendLine("- ripgrep (`rg`) & `jq` (BUILT-IN NATIVE aarch64): fast regex code search (`rg pattern dir`) and JSON processing (`jq . file.json`).")
             appendLine("- BusyBox Linux Tools (BUILT-IN STATIC aarch64 binary, pre-aliased in every <run> shell):")
             appendLine("  * Available directly: awk, sed, tar, wget, unzip, gzip, grep, find, xargs, diff, patch, base64, sha256sum, sort, uniq, tr, cut, head, tail, wc, seq, expr, stat, du, df, tee, timeout, busybox.")
             appendLine("- Fast File & Web Tools (faster than shell): <read path=\"...\"/>, <write path=\"...\">...</write>, <edit path=\"...\">old<<<REPLACE>>>new</edit>, <fetch>url</fetch>.")

@@ -1,11 +1,18 @@
 package com.wusper.code.core.shell
 
 import com.chaquo.python.Python
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import java.io.File
 
 object EmbeddedPythonRunner {
 
     fun isAvailable(): Boolean = runCatching { Python.isStarted() }.getOrDefault(false)
+
+    private fun encodeEnv(extraEnv: Map<String, String>): String {
+        if (extraEnv.isEmpty()) return ""
+        return runCatching { Json.encodeToString(extraEnv) }.getOrDefault("")
+    }
 
     fun execute(
         command: String,
@@ -29,7 +36,7 @@ object EmbeddedPythonRunner {
         return runCatching {
             val py = Python.getInstance()
             val mod = py.getModule("wusper_runner")
-            val resultTuple = mod.callAttr("run_python_command", rawArgs, workspaceDir.absolutePath, extraEnv).asList()
+            val resultTuple = mod.callAttr("run_python_command", rawArgs, workspaceDir.absolutePath, encodeEnv(extraEnv)).asList()
             val exitCode = resultTuple[0].toInt()
             val output = resultTuple[1].toString()
             ShellExecutionResult(exitCode = exitCode, output = output)
@@ -38,9 +45,6 @@ object EmbeddedPythonRunner {
         }
     }
 
-    /**
-     * Executes raw multi-line Python code directly (used by <python>...</python> and heredocs).
-     */
     fun executeCode(
         code: String,
         workspaceDir: File,
@@ -55,7 +59,7 @@ object EmbeddedPythonRunner {
         return runCatching {
             val py = Python.getInstance()
             val mod = py.getModule("wusper_runner")
-            val resultTuple = mod.callAttr("run_python_code", code, workspaceDir.absolutePath, extraEnv).asList()
+            val resultTuple = mod.callAttr("run_python_code", code, workspaceDir.absolutePath, encodeEnv(extraEnv)).asList()
             val exitCode = resultTuple[0].toInt()
             val output = resultTuple[1].toString()
             ShellExecutionResult(exitCode = exitCode, output = output)

@@ -1,5 +1,6 @@
 import importlib
 import io
+import json
 import os
 import runpy
 import shlex
@@ -9,8 +10,17 @@ import traceback
 from contextlib import redirect_stdout, redirect_stderr
 
 
+def _parse_extra_env(extra_env_json: str) -> dict:
+    if not extra_env_json:
+        return {}
+    try:
+        parsed = json.loads(extra_env_json)
+        return parsed if isinstance(parsed, dict) else {}
+    except Exception:
+        return {}
+
+
 def _evict_workspace_modules(workspace_dir: str) -> None:
-    """Evicts cached modules loaded from workspace_dir so edits take effect immediately."""
     if not workspace_dir:
         return
     ws_real = os.path.realpath(workspace_dir)
@@ -29,22 +39,13 @@ def _evict_workspace_modules(workspace_dir: str) -> None:
 
 
 def _strip_shell_redirections(tokens: list) -> list:
-    cleaned = []
-    for tok in tokens:
-        if tok in ("2>&1", "1>&2", ">&2", "&>"):
-            continue
-        cleaned.append(tok)
-    return cleaned
+    return [tok for tok in tokens if tok not in ("2>&1", "1>&2", ">&2", "&>")]
 
 
 _ORIG_SUBPROCESS_RUN = subprocess.run
 
 
 def _patched_subprocess_run(args, *pargs, **kwargs):
-    """
-    Allows Python test scripts that call `subprocess.run(["python3", "app.py", ...])`
-    to work natively on Android without requiring an external python3 binary on $PATH!
-    """
     cmd_list = None
     if isinstance(args, (list, tuple)) and len(args) > 0:
         cmd_list = [str(x) for x in args]
@@ -57,8 +58,9 @@ def _patched_subprocess_run(args, *pargs, **kwargs):
     if cmd_list and cmd_list[0] in ("python", "python3", sys.executable):
         cwd = kwargs.get("cwd") or os.getcwd()
         env = kwargs.get("env")
+        env_json = json.dumps(dict(env)) if isinstance(env, dict) else ""
         raw_args = " ".join(shlex.quote(a) for a in cmd_list[1:])
-        rc, out = run_python_command(raw_args, cwd, env)
+        rc, out = run_python_command(raw_args, cwd, env_json)
         as_text = bool(kwargs.get("text") or kwargs.get("universal_newlines") or kwargs.get("encoding"))
         stdout_val = out if as_text else out.encode("utf-8")
         stderr_val = "" if as_text else b""
@@ -69,11 +71,7 @@ def _patched_subprocess_run(args, *pargs, **kwargs):
     return _ORIG_SUBPROCESS_RUN(args, *pargs, **kwargs)
 
 
-def run_python_code(code: str, workspace_dir: str, extra_env: dict = None) -> tuple:
-    """
-    Directly executes a multi-line Python 3 code block (for <python> tags and heredocs)
-    inside workspace_dir without any shell quoting issues.
-    """
+def run_python_code(code: str, workspace_dir: str, extra_env_json: str = "") -> tuple:
     stdout_buf = io.StringIO()
     stderr_buf = io.StringIO()
     old_cwd = os.getcwd()
@@ -82,10 +80,9 @@ def run_python_code(code: str, workspace_dir: str, extra_env: dict = None) -> tu
     old_env = {}
     exit_code = 0
 
-    if extra_env:
-        for k, v in dict(extra_env).items():
-            old_env[k] = os.environ.get(k)
-            os.environ[str(k)] = str(v)
+    for k, v in _parse_extra_env(extra_env_json).items():
+        old_env[k] = os.environ.get(k)
+        os.environ[str(k)] = str(v)
 
     subprocess.run = _patched_subprocess_run
     try:
@@ -133,12 +130,7 @@ def run_python_code(code: str, workspace_dir: str, extra_env: dict = None) -> tu
     return int(exit_code), str(combined or "(no output)")
 
 
-def run_python_command(raw_args: str, workspace_dir: str, extra_env: dict = None) -> tuple:
-    """
-    Executes a python3 CLI-style invocation (e.g. '-c "..."', '-m unittest', 'script.py arg1')
-    inside workspace_dir using Wusper Code's embedded CPython 3.11 runtime.
-    Always returns (int exit_code, str combined_output).
-    """
+def run_python_command(raw_args: str, workspace_dir: str, extra_env_json: str = "") -> tuple:
     stdout_buf = io.StringIO()
     stderr_buf = io.StringIO()
     old_cwd = os.getcwd()
@@ -146,10 +138,10 @@ def run_python_command(raw_args: str, workspace_dir: str, extra_env: dict = None
     old_path = list(sys.path)
     exit_code = 0
     old_env = {}
-    if extra_env:
-        for k, v in dict(extra_env).items():
-            old_env[k] = os.environ.get(k)
-            os.environ[str(k)] = str(v)
+
+    for k, v in _parse_extra_env(extra_env_json).items():
+        old_env[k] = os.environ.get(k)
+        os.environ[str(k)] = str(v)
 
     subprocess.run = _patched_subprocess_run
     try:

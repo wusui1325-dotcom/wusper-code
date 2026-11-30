@@ -185,8 +185,20 @@ class LinuxShellExecutor {
         return if (candidate.exists() && candidate.isDirectory) candidate else base
     }
 
+    private fun nativeBin(name: String): File? {
+        val dir = WusperApp.nativeLibDirPath
+        if (dir.isBlank()) return null
+        val f = File(dir, name)
+        return if (f.exists() && f.canExecute()) f else null
+    }
+
     private fun buildBusyboxPreamble(bbPath: String): String {
-        // Only alias external utilities (never override mksh shell builtins like printf/which/test!)
+        val nativeDir = WusperApp.nativeLibDirPath
+        val ldMusl = nativeBin("libldmusl.so")?.absolutePath
+        val nodeBin = nativeBin("libnode.so")?.absolutePath
+        val jqBin = nativeBin("libjq.so")?.absolutePath
+        val rgBin = nativeBin("librg.so")?.absolutePath
+
         val applets = listOf(
             "awk", "sed", "tar", "wget", "unzip", "gzip", "gunzip", "bzip2",
             "grep", "egrep", "fgrep", "find", "xargs", "diff", "patch",
@@ -197,6 +209,15 @@ class LinuxShellExecutor {
         return buildString {
             append("BUSYBOX=\"$bbPath\"; ")
             append("busybox() { \"\$BUSYBOX\" \"\$@\"; }; ")
+            if (ldMusl != null && nodeBin != null) {
+                append("node() { \"$ldMusl\" --library-path \"$nativeDir\" \"$nodeBin\" \"\$@\"; }; ")
+            }
+            if (ldMusl != null && jqBin != null) {
+                append("jq() { \"$ldMusl\" --library-path \"$nativeDir\" \"$jqBin\" \"\$@\"; }; ")
+            }
+            if (ldMusl != null && rgBin != null) {
+                append("rg() { \"$ldMusl\" --library-path \"$nativeDir\" \"$rgBin\" \"\$@\"; }; ")
+            }
             append("python3() { echo '[Wusper] Use <python>...</python> or standalone <run>python3 ...</run> (do not pipe python3 inside sh).' >&2; return 127; }; ")
             append("python() { python3 \"\$@\"; }; ")
             for (ap in applets) {
@@ -355,6 +376,8 @@ class LinuxShellExecutor {
             appendLine(res.output.trim())
             appendLine("PYTHON3: $pyStatus")
             appendLine("BUSYBOX: $bbStatus")
+            appendLine("NODEJS: ${if (nativeBin("libnode.so") != null && nativeBin("libldmusl.so") != null) "READY — Built-in native Node.js v20 (`node script.js`, `node --check file.js`, `node -e ...`)" else "unavailable"}")
+            appendLine("TOOLS: ${listOfNotNull(if (nativeBin("libjq.so") != null) "jq" else null, if (nativeBin("librg.so") != null) "rg (ripgrep)" else null).joinToString(", ").ifBlank { "standard" }}")
         }.trim()
     }
 }
