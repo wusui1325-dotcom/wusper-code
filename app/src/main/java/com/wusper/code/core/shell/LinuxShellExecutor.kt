@@ -192,23 +192,18 @@ class LinuxShellExecutor {
         return if (f.exists() && f.canExecute()) f else null
     }
 
-    private fun buildBusyboxPreamble(bbPath: String): String {
+    private fun buildBusyboxPreamble(bbPath: String?): String {
         val nativeDir = WusperApp.nativeLibDirPath
         val ldMusl = nativeBin("libldmusl.so")?.absolutePath
         val nodeBin = nativeBin("libnode.so")?.absolutePath
         val jqBin = nativeBin("libjq.so")?.absolutePath
         val rgBin = nativeBin("librg.so")?.absolutePath
 
-        val applets = listOf(
-            "awk", "sed", "tar", "wget", "unzip", "gzip", "gunzip", "bzip2",
-            "grep", "egrep", "fgrep", "find", "xargs", "diff", "patch",
-            "base64", "sha256sum", "md5sum", "sort", "uniq", "tr", "cut",
-            "head", "tail", "wc", "seq", "expr", "realpath", "dirname", "basename",
-            "stat", "du", "df", "tee", "timeout"
-        )
         return buildString {
-            append("BUSYBOX=\"$bbPath\"; ")
-            append("busybox() { \"\$BUSYBOX\" \"\$@\"; }; ")
+            append("export PATH=\"/system/bin:/system/xbin:\$PATH\"; ")
+            if (bbPath != null) {
+                append("export BUSYBOX=\"$bbPath\"; ")
+            }
             if (ldMusl != null && nodeBin != null) {
                 append("node() { \"$ldMusl\" --library-path \"$nativeDir\" \"$nodeBin\" \"\$@\"; }; ")
             }
@@ -220,9 +215,8 @@ class LinuxShellExecutor {
             }
             append("python3() { echo '[Wusper] Use <python>...</python> or standalone <run>python3 ...</run> (do not pipe python3 inside sh).' >&2; return 127; }; ")
             append("python() { python3 \"\$@\"; }; ")
-            for (ap in applets) {
-                append("$ap() { \"\$BUSYBOX\" $ap \"\$@\"; }; ")
-            }
+            // Note: Do NOT override /system/bin/toybox tools (sed, find, sort, grep, head, tail, wc, tar, xargs, etc.)
+            // because Android's native /system/bin/toybox already provides them on PATH with exit 0!
         }
     }
 
@@ -264,7 +258,7 @@ class LinuxShellExecutor {
         }
 
         val bb = busyboxFile()
-        val preamble = if (bb != null) buildBusyboxPreamble(bb.absolutePath) else ""
+        val preamble = buildBusyboxPreamble(bb?.absolutePath)
         val shellBin = settings.shellBinaryPath.ifBlank { "/system/bin/sh" }
         val actualShell = if (File(shellBin).exists()) shellBin else "/system/bin/sh"
 
@@ -283,6 +277,8 @@ class LinuxShellExecutor {
             env["HOME"] = workspaceDir.absolutePath
             env["PWD"] = workspaceDir.absolutePath
             env["WUSPER_WORKSPACE"] = workspaceDir.absolutePath
+            env["SSL_CERT_DIR"] = "/system/etc/security/cacerts"
+            env["NODE_OPTIONS"] = "--use-openssl-ca"
             env["TMPDIR"] = File(workspaceDir, ".tmp").apply { if (!exists()) mkdirs() }.absolutePath
             if (bb != null) {
                 env["BUSYBOX"] = bb.absolutePath
