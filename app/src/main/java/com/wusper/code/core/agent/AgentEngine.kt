@@ -378,7 +378,7 @@ class AgentEngine(
                             history[assistantIndex] = history[assistantIndex].copy(blocks = parsedBlocks.toList())
                             onHistoryUpdated(history.toList())
 
-                            val childEngine = AgentEngine(llmClient, shellExecutor, toolExecutor, contextBuilder)
+                            val childEngine = AgentEngine(llmClient, shellExecutor, toolExecutor, githubClient, contextBuilder)
                             val childInit = listOf(ChatMessage(role = MessageRole.USER, text = block.content))
                             val childFinal = childEngine.runAgentLoop(
                                 initialHistory = childInit,
