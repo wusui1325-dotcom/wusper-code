@@ -43,6 +43,7 @@ private enum class SettingsCategory(val icon: ImageVector) {
     MODEL_API(Icons.Rounded.AutoAwesome),
     AGENT_HARNESS(Icons.Rounded.Hub),
     LINUX_WORKSPACE(Icons.Rounded.Terminal),
+    GITHUB(Icons.Rounded.Code),
     APPEARANCE(Icons.Rounded.Palette),
     INPUT_INTERACTION(Icons.Rounded.Keyboard),
     NOTIFICATIONS(Icons.Rounded.Notifications),
@@ -81,6 +82,7 @@ fun SettingsScreen(
         SettingsCategory.MODEL_API -> strings.catModelApi
         SettingsCategory.AGENT_HARNESS -> strings.catAgentHarness
         SettingsCategory.LINUX_WORKSPACE -> strings.catLinuxWorkspace
+        SettingsCategory.GITHUB -> "GitHub"
         SettingsCategory.APPEARANCE -> strings.catAppearance
         SettingsCategory.INPUT_INTERACTION -> strings.catInputInteraction
         SettingsCategory.NOTIFICATIONS -> strings.catNotifications
@@ -602,6 +604,19 @@ private fun SettingsCategoryContent(
             }
 
             SettingsCard(title = strings.cardLoopContext, icon = Icons.Rounded.Hub) {
+                SwitchRow(
+                    title = when (s.language) {
+                        AppLanguage.ZH_TW -> "Token 節省與加速模式（推薦）"
+                        AppLanguage.ZH_CN -> "Token 节省与加速模式（推荐）"
+                        AppLanguage.EN -> "Token Saver & Efficiency Mode"
+                    },
+                    subtitle = when (s.language) {
+                        AppLanguage.ZH_TW -> "自動略過歷史思考塊、壓縮舊工具輸出並鼓勵單輪批次呼叫，大幅減少 Token 與等待時間"
+                        AppLanguage.ZH_CN -> "自动跳过历史思考块、压缩旧工具输出并鼓励单轮批量调用，大幅减少 Token 与等待时间"
+                        AppLanguage.EN -> "Strip old thinking/working traces, compact stale tool outputs, and encourage batched tool calls"
+                    },
+                    checked = s.tokenSaverMode
+                ) { v -> vm.updateSettings { it.copy(tokenSaverMode = v) } }
                 SwitchRow(strings.swAutoContinueTitle, strings.swAutoContinueSub, s.autoContinueWithoutDone) { v ->
                     vm.updateSettings { it.copy(autoContinueWithoutDone = v) }
                 }
@@ -767,6 +782,141 @@ private fun SettingsCategoryContent(
                 )
             }
 
+            var editingEnvCard by remember { mutableStateOf<EnvProfileCard?>(null) }
+            SettingsCard(
+                title = when (s.language) {
+                    AppLanguage.ZH_TW -> "ENV 環境變數卡片（<env>名稱</env>）"
+                    AppLanguage.ZH_CN -> "ENV 环境变量卡片（<env>名称</env>）"
+                    AppLanguage.EN -> "ENV Variable Cards (<env>name</env>)"
+                },
+                icon = Icons.Rounded.VpnKey
+            ) {
+                Text(
+                    text = when (s.language) {
+                        AppLanguage.ZH_TW -> "集中管理多組環境變數或密鑰；AI 只會看到卡片名稱，需要時呼叫 <env>卡片名稱</env> 即可安全注入本地 Shell 與 Python 環境。"
+                        AppLanguage.ZH_CN -> "集中管理多组环境变量或密钥；AI 只会看到卡片名称，需要时调用 <env>卡片名称</env> 即可安全注入本地 Shell 与 Python 环境。"
+                        AppLanguage.EN -> "Manage named ENV profiles. The agent only sees card names and loads them safely into Shell & Python via <env>name</env>."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(10.dp))
+                s.envCards.forEach { card ->
+                    val keyCount = card.content.lines().count { l ->
+                        val t = l.trim()
+                        t.isNotEmpty() && !t.startsWith("#") && t.contains("=")
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 6.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                            .clickable { editingEnvCard = card }
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                    ) {
+                        Icon(Icons.Rounded.VpnKey, null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(card.name, style = MaterialTheme.typography.labelLarge)
+                            Text(
+                                text = "<env>${card.name}</env> · $keyCount keys",
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        IconButton(onClick = { editingEnvCard = card }, modifier = Modifier.size(30.dp)) {
+                            Icon(Icons.Rounded.Edit, null, modifier = Modifier.size(16.dp))
+                        }
+                        IconButton(onClick = { vm.deleteEnvCard(card.id) }, modifier = Modifier.size(30.dp)) {
+                            Icon(Icons.Rounded.DeleteOutline, null, modifier = Modifier.size(16.dp))
+                        }
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                MonoFilledButton(
+                    icon = Icons.Rounded.Add,
+                    label = when (s.language) {
+                        AppLanguage.ZH_TW -> "新增 ENV 卡片"
+                        AppLanguage.ZH_CN -> "新增 ENV 卡片"
+                        AppLanguage.EN -> "Add ENV Card"
+                    },
+                    onClick = { editingEnvCard = EnvProfileCard(name = "", content = "") }
+                )
+            }
+
+            editingEnvCard?.let { card ->
+                var cardName by remember(card.id) { mutableStateOf(card.name) }
+                var cardContent by remember(card.id) { mutableStateOf(card.content) }
+                AlertDialog(
+                    onDismissRequest = { editingEnvCard = null },
+                    icon = { Icon(Icons.Rounded.VpnKey, null) },
+                    title = {
+                        Text(
+                            when (s.language) {
+                                AppLanguage.ZH_TW -> "編輯 ENV 卡片"
+                                AppLanguage.ZH_CN -> "编辑 ENV 卡片"
+                                AppLanguage.EN -> "Edit ENV Card"
+                            }
+                        )
+                    },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            TextField(
+                                value = cardName,
+                                onValueChange = { cardName = it },
+                                label = {
+                                    Text(
+                                        when (s.language) {
+                                            AppLanguage.ZH_TW -> "ENV 卡片名稱（例如 prod、cloudflare）"
+                                            AppLanguage.ZH_CN -> "ENV 卡片名称（例如 prod、cloudflare）"
+                                            AppLanguage.EN -> "ENV Card Name (e.g. prod, cloudflare)"
+                                        }
+                                    )
+                                },
+                                singleLine = true,
+                                colors = monoTextFieldColors(),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            TextField(
+                                value = cardContent,
+                                onValueChange = { cardContent = it },
+                                label = {
+                                    Text(
+                                        when (s.language) {
+                                            AppLanguage.ZH_TW -> "ENV 內容（每行 KEY=VALUE）"
+                                            AppLanguage.ZH_CN -> "ENV 内容（每行 KEY=VALUE）"
+                                            AppLanguage.EN -> "ENV Content (KEY=VALUE per line)"
+                                        }
+                                    )
+                                },
+                                minLines = 5,
+                                maxLines = 10,
+                                colors = monoTextFieldColors(),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(
+                            onClick = {
+                                val trimmedName = cardName.trim()
+                                if (trimmedName.isNotEmpty()) {
+                                    vm.upsertEnvCard(card.copy(name = trimmedName, content = cardContent))
+                                    editingEnvCard = null
+                                }
+                            }
+                        ) { Text(strings.save) }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { editingEnvCard = null }) { Text(strings.cancel) }
+                    }
+                )
+            }
+
             SettingsCard(title = strings.cardLinuxShell, icon = Icons.Rounded.Terminal) {
                 SwitchRow(strings.swNetworkAccessTitle, strings.swNetworkAccessSub, s.networkAccessEnabled) { v ->
                     vm.updateSettings { it.copy(networkAccessEnabled = v) }
@@ -842,6 +992,127 @@ private fun SettingsCategoryContent(
                             .padding(10.dp)
                     )
                 }
+            }
+        }
+
+        SettingsCategory.GITHUB -> {
+            var showPat by remember { mutableStateOf(false) }
+            var testingPat by remember { mutableStateOf(false) }
+            var patResult by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+
+            SettingsCard(
+                title = when (s.language) {
+                    AppLanguage.ZH_TW -> "GitHub 個人存取權杖 (PAT)"
+                    AppLanguage.ZH_CN -> "GitHub 个人访问令牌 (PAT)"
+                    AppLanguage.EN -> "GitHub Personal Access Token (PAT)"
+                },
+                icon = Icons.Rounded.Key
+            ) {
+                Text(
+                    text = when (s.language) {
+                        AppLanguage.ZH_TW -> "安全儲存於 App 私有目錄，建議勾選所有倉庫權限（repo / workflow），供 AI 透過 <github> 標籤直接執行 clone、push、建倉、PR 與發版。"
+                        AppLanguage.ZH_CN -> "安全存储于 App 私有目录，建议勾选所有仓库权限（repo / workflow），供 AI 通过 <github> 标签直接执行 clone、push、建仓、PR 与发版。"
+                        AppLanguage.EN -> "Stored privately on-device. Grant full repository permissions (repo / workflow) so the agent can run <github> actions natively."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(10.dp))
+                TextField(
+                    value = s.githubPat,
+                    onValueChange = { v -> vm.updateSettings { it.copy(githubPat = v.trim()) } },
+                    label = { Text("GitHub PAT (ghp_... / github_pat_...)") },
+                    singleLine = true,
+                    visualTransformation = if (showPat) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = { showPat = !showPat }) {
+                            Icon(if (showPat) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, null)
+                        }
+                    },
+                    colors = monoTextFieldColors(),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(8.dp))
+                TextField(
+                    value = s.githubDefaultOwner,
+                    onValueChange = { v -> vm.updateSettings { it.copy(githubDefaultOwner = v.trim()) } },
+                    label = {
+                        Text(
+                            when (s.language) {
+                                AppLanguage.ZH_TW -> "預設 GitHub 帳號 / 組織名稱（選填）"
+                                AppLanguage.ZH_CN -> "默认 GitHub 账号 / 组织名称（选填）"
+                                AppLanguage.EN -> "Default GitHub Owner / Org (Optional)"
+                            }
+                        )
+                    },
+                    singleLine = true,
+                    colors = monoTextFieldColors(),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(8.dp))
+                TextField(
+                    value = s.githubDefaultBranch,
+                    onValueChange = { v -> vm.updateSettings { it.copy(githubDefaultBranch = v.trim()) } },
+                    label = {
+                        Text(
+                            when (s.language) {
+                                AppLanguage.ZH_TW -> "預設分支名稱（預設 main）"
+                                AppLanguage.ZH_CN -> "默认分支名称（默认 main）"
+                                AppLanguage.EN -> "Default Branch (default: main)"
+                            }
+                        )
+                    },
+                    singleLine = true,
+                    colors = monoTextFieldColors(),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    MonoFilledButton(
+                        icon = Icons.Rounded.VerifiedUser,
+                        label = when (s.language) {
+                            AppLanguage.ZH_TW -> "測試 PAT 連線與權限"
+                            AppLanguage.ZH_CN -> "测试 PAT 连接与权限"
+                            AppLanguage.EN -> "Test PAT Connection"
+                        },
+                        onClick = {
+                            testingPat = true
+                            patResult = null
+                            vm.testGitHubPat(s.githubPat) { ok, info ->
+                                testingPat = false
+                                patResult = ok to info
+                            }
+                        }
+                    )
+                    if (testingPat) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                    } else if (patResult != null) {
+                        val (ok, msg) = patResult!!
+                        Text(
+                            text = msg,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (ok) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error
+                        )
+                    }
+                }
+            }
+
+            SettingsCard(
+                title = when (s.language) {
+                    AppLanguage.ZH_TW -> "支援的 <github> 代理動作"
+                    AppLanguage.ZH_CN -> "支持的 <github> 代理动作"
+                    AppLanguage.EN -> "Supported <github> Agent Actions"
+                },
+                icon = Icons.Rounded.Code
+            ) {
+                Text(
+                    text = "whoami · list_repos · create_repo · repo_info · clone · push · branches · create_branch · commits · read_file · write_file · issues · create_issue · pulls · create_pr · actions · releases · create_release · search_code",
+                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
 

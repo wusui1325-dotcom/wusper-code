@@ -37,7 +37,7 @@ def _strip_shell_redirections(tokens: list) -> list:
     return cleaned
 
 
-def run_python_command(raw_args: str, workspace_dir: str) -> tuple:
+def run_python_command(raw_args: str, workspace_dir: str, extra_env: dict = None) -> tuple:
     """
     Executes a python3 CLI-style invocation (e.g. '-c "..."', '-m unittest', 'script.py arg1')
     inside workspace_dir using Wusper Code's embedded CPython 3.11 runtime.
@@ -49,6 +49,11 @@ def run_python_command(raw_args: str, workspace_dir: str) -> tuple:
     old_argv = list(sys.argv)
     old_path = list(sys.path)
     exit_code = 0
+    old_env = {}
+    if extra_env:
+        for k, v in dict(extra_env).items():
+            old_env[k] = os.environ.get(k)
+            os.environ[str(k)] = str(v)
 
     try:
         if workspace_dir and os.path.isdir(workspace_dir):
@@ -102,6 +107,11 @@ def run_python_command(raw_args: str, workspace_dir: str) -> tuple:
     finally:
         sys.argv = old_argv
         sys.path = old_path
+        for k, prev in old_env.items():
+            if prev is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = prev
         try:
             os.chdir(old_cwd)
         except Exception:

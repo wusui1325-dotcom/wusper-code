@@ -236,6 +236,13 @@ data class AttachmentItem(
 )
 
 @Serializable
+data class EnvProfileCard(
+    val id: String = UUID.randomUUID().toString(),
+    val name: String,
+    val content: String
+)
+
+@Serializable
 data class AppSettings(
     val onboardingCompleted: Boolean = false,
     val language: AppLanguage = AppLanguage.ZH_TW,
@@ -338,6 +345,14 @@ data class AppSettings(
     val debugShowRawXmlBlocks: Boolean = false,
     val showTokenEstimateBadge: Boolean = true,
     val verboseSseLogging: Boolean = false,
+
+    // Tools
+    // 9. Token Efficiency, ENV Cards & Dedicated GitHub Integration
+    val tokenSaverMode: Boolean = true,
+    val envCards: List<EnvProfileCard> = emptyList(),
+    val githubPat: String = "",
+    val githubDefaultOwner: String = "",
+    val githubDefaultBranch: String = "main",
 
     // Tools
     val tools: List<ToolConfig> = DefaultTools.create()

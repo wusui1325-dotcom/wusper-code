@@ -13,6 +13,7 @@ import com.wusper.code.core.agent.ContextBuilder
 import com.wusper.code.core.auth.GoogleDriveOAuth
 import com.wusper.code.core.llm.LlmClient
 import com.wusper.code.core.shell.LinuxShellExecutor
+import com.wusper.code.core.tools.GitHubAgentClient
 import com.wusper.code.data.model.*
 import com.wusper.code.data.storage.SessionStore
 import com.wusper.code.data.storage.SettingsStore
@@ -55,6 +56,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val sessionStore = SessionStore(application)
     private val llmClient = LlmClient()
     private val shellExecutor = LinuxShellExecutor()
+    private val githubClient = GitHubAgentClient()
     private val contextBuilder = ContextBuilder()
     private val agentEngine = AgentEngine(
         llmClient = llmClient,
@@ -593,6 +595,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun onGoogleDriveAuthError(error: String) {
         _uiState.update { it.copy(statusBanner = "Google Drive auth error: $error") }
+    }
+
+
+    fun upsertEnvCard(card: EnvProfileCard) {
+        updateSettings { s ->
+            val exists = s.envCards.any { it.id == card.id }
+            val next = if (exists) s.envCards.map { if (it.id == card.id) card else it } else s.envCards + card
+            s.copy(envCards = next)
+        }
+    }
+
+    fun deleteEnvCard(id: String) {
+        updateSettings { s -> s.copy(envCards = s.envCards.filterNot { it.id == id }) }
+    }
+
+    fun testGitHubPat(pat: String, onResult: (Boolean, String) -> Unit) {
+        viewModelScope.launch {
+            val res = githubClient.testPat(pat)
+            res.fold(
+                onSuccess = { info -> onResult(true, info) },
+                onFailure = { e -> onResult(false, e.message ?: "Failed") }
+            )
+        }
     }
 
     fun updateTool(updatedTool: ToolConfig) {

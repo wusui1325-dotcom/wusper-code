@@ -5,6 +5,7 @@ import com.wusper.code.core.llm.LlmMessage
 import com.wusper.code.core.parser.AgentStreamParser
 import com.wusper.code.core.shell.LinuxShellExecutor
 import com.wusper.code.core.shell.ShellSafetyClassifier
+import com.wusper.code.core.tools.GitHubAgentClient
 import com.wusper.code.core.tools.ToolExecutor
 import com.wusper.code.data.model.*
 import kotlinx.coroutines.CancellationException
@@ -27,6 +28,7 @@ class AgentEngine(
     private val llmClient: LlmClient = LlmClient(),
     private val shellExecutor: LinuxShellExecutor = LinuxShellExecutor(),
     private val toolExecutor: ToolExecutor = ToolExecutor(),
+    private val githubClient: GitHubAgentClient = GitHubAgentClient(),
     private val contextBuilder: ContextBuilder = ContextBuilder()
 ) {
     private val pendingApprovals = ConcurrentHashMap<String, CompletableDeferred<Boolean>>()
@@ -77,6 +79,7 @@ class AgentEngine(
         val initialSettings = settingsProvider()
         val envDiag = runCatching { shellExecutor.inspectEnvironment(workspaceDir, initialSettings) }.getOrDefault("")
         val maxSteps = initialSettings.maxAgentSteps.coerceIn(1, 500)
+        val activeSessionEnv = linkedMapOf<String, String>()
 
         for (step in 1..maxSteps) {
             currentCoroutineContext().ensureActive()
@@ -160,6 +163,7 @@ class AgentEngine(
                             block = block,
                             workspaceDir = workspaceDir,
                             settings = settingsProvider(),
+                            extraEnv = activeSessionEnv.toMap(),
                             onUpdate = { b ->
                                 parsedBlocks[i] = b
                                 history[assistantIndex] = history[assistantIndex].copy(blocks = parsedBlocks.toList())
@@ -285,6 +289,79 @@ class AgentEngine(
                         history[assistantIndex] = history[assistantIndex].copy(blocks = parsedBlocks.toList())
                         onHistoryUpdated(history.toList())
                         toolFeedbackParts.add("<tool_result type=\"tool\" name=\"$toolName\" action=\"$action\" ok=\"${res.ok}\">\n${res.output}\n</tool_result>")
+                    }
+
+                    BlockType.ENV -> {
+                        executedAnyAction = true
+                        val reqName = block.content.trim()
+                        val card = settingsProvider().envCards.firstOrNull { it.name.trim().equals(reqName, ignoreCase = true) }
+                        if (card == null) {
+                            val avail = settingsProvider().envCards.joinToString(", ") { it.name }.ifBlank { "none" }
+                            val msg = "ENV card '$reqName' not found. Available: $avail"
+                            parsedBlocks[i] = block.copy(status = BlockStatus.FAILED, output = msg, finishedAtMs = System.currentTimeMillis())
+                            history[assistantIndex] = history[assistantIndex].copy(blocks = parsedBlocks.toList())
+                            onHistoryUpdated(history.toList())
+                            toolFeedbackParts.add("<tool_result type=\"env\" name=\"$reqName\" ok=\"false\">$msg</tool_result>")
+                        } else {
+                            val loadedKeys = mutableListOf<String>()
+                            card.content.lines().forEach { rawLine ->
+                                val line = rawLine.trim().removePrefix("export ").trim()
+                                if (line.isNotEmpty() && !line.startsWith("#")) {
+                                    val eq = line.indexOf('=')
+                                    if (eq > 0) {
+                                        val k = line.substring(0, eq).trim()
+                                        var v = line.substring(eq + 1).trim()
+                                        if ((v.startsWith("\"") && v.endsWith("\"")) || (v.startsWith("'") && v.endsWith("'"))) {
+                                            if (v.length >= 2) v = v.substring(1, v.length - 1)
+                                        }
+                                        if (k.isNotEmpty()) {
+                                            activeSessionEnv[k] = v
+                                            loadedKeys.add(k)
+                                        }
+                                    }
+                                }
+                            }
+                            val msg = "Loaded ENV card '${card.name}' (${loadedKeys.size} keys): ${loadedKeys.joinToString(", ")}"
+                            parsedBlocks[i] = block.copy(status = BlockStatus.COMPLETED, output = msg, finishedAtMs = System.currentTimeMillis())
+                            history[assistantIndex] = history[assistantIndex].copy(blocks = parsedBlocks.toList())
+                            onHistoryUpdated(history.toList())
+                            toolFeedbackParts.add("<tool_result type=\"env\" name=\"${card.name}\" ok=\"true\">$msg</tool_result>")
+                        }
+                    }
+
+                    BlockType.GITHUB -> {
+                        executedAnyAction = true
+                        val actionAttr = block.attributes["action"].orEmpty()
+                        val inferredAction = actionAttr.ifBlank { block.content.trim().split(Regex("\\s+"), limit = 2).firstOrNull().orEmpty() }
+                        val curSettings = settingsProvider()
+                        val approved = if (githubClient.isMutatingAction(inferredAction) && curSettings.permissionLevel == PermissionLevel.ALWAYS_REVIEW) {
+                            awaitApproval(block, "GitHub mutating action: $inferredAction") { b ->
+                                parsedBlocks[i] = b
+                                history[assistantIndex] = history[assistantIndex].copy(blocks = parsedBlocks.toList())
+                                onHistoryUpdated(history.toList())
+                            }
+                        } else true
+
+                        if (!approved) {
+                            parsedBlocks[i] = block.copy(status = BlockStatus.REJECTED, output = "User rejected GitHub action.")
+                            history[assistantIndex] = history[assistantIndex].copy(blocks = parsedBlocks.toList())
+                            onHistoryUpdated(history.toList())
+                            toolFeedbackParts.add("<tool_result type=\"github\" ok=\"false\">User rejected GitHub action.</tool_result>")
+                        } else {
+                            parsedBlocks[i] = block.copy(status = BlockStatus.RUNNING, output = "Running GitHub: $inferredAction...")
+                            history[assistantIndex] = history[assistantIndex].copy(blocks = parsedBlocks.toList())
+                            onHistoryUpdated(history.toList())
+                            val res = githubClient.execute(actionAttr, block.content, workspaceDir, curSettings)
+                            val safeOut = if (curSettings.redactSecretsFromToolOutput) redactSecrets(res.output) else res.output
+                            parsedBlocks[i] = block.copy(
+                                status = if (res.ok) BlockStatus.COMPLETED else BlockStatus.FAILED,
+                                output = safeOut,
+                                finishedAtMs = System.currentTimeMillis()
+                            )
+                            history[assistantIndex] = history[assistantIndex].copy(blocks = parsedBlocks.toList())
+                            onHistoryUpdated(history.toList())
+                            toolFeedbackParts.add("<tool_result type=\"github\" action=\"$inferredAction\" ok=\"${res.ok}\">\n$safeOut\n</tool_result>")
+                        }
                     }
 
                     BlockType.SUBAGENT -> {
@@ -431,6 +508,7 @@ class AgentEngine(
         block: AgentBlock,
         workspaceDir: File,
         settings: AppSettings,
+        extraEnv: Map<String, String> = emptyMap(),
         onUpdate: (AgentBlock) -> Unit
     ): AgentBlock {
         val cmd = block.content.trim()
@@ -487,6 +565,7 @@ class AgentEngine(
             command = cmd,
             workspaceDir = workspaceDir,
             settings = settings,
+            extraEnv = extraEnv,
             onOutputChunk = { chunk ->
                 onUpdate(block.copy(status = BlockStatus.RUNNING, output = chunk))
             }

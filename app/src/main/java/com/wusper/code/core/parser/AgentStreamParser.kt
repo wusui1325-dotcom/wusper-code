@@ -267,6 +267,8 @@ class AgentStreamParser {
             "edit" -> ParsedOpenTag("edit", BlockType.EDIT, attrs)
             "fetch" -> ParsedOpenTag("fetch", BlockType.FETCH, attrs)
             "tool" -> ParsedOpenTag("tool", BlockType.TOOL, attrs)
+            "env" -> ParsedOpenTag("env", BlockType.ENV, attrs)
+            "github" -> ParsedOpenTag("github", BlockType.GITHUB, attrs)
             else -> null
         }
     }

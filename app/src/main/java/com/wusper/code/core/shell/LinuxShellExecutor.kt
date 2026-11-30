@@ -146,6 +146,7 @@ class LinuxShellExecutor {
         command: String,
         workspaceDir: File,
         settings: AppSettings,
+        extraEnv: Map<String, String> = emptyMap(),
         onOutputChunk: (String) -> Unit = {}
     ): ShellExecutionResult = withContext(Dispatchers.IO) {
         if (!workspaceDir.exists()) workspaceDir.mkdirs()
@@ -172,7 +173,7 @@ class LinuxShellExecutor {
         }
 
         if (isDirectPythonInvocation(command) && EmbeddedPythonRunner.isAvailable()) {
-            val pyRes = EmbeddedPythonRunner.execute(command, workspaceDir)
+            val pyRes = EmbeddedPythonRunner.execute(command, workspaceDir, extraEnv)
             onOutputChunk(pyRes.output)
             return@withContext pyRes
         }
@@ -213,6 +214,8 @@ class LinuxShellExecutor {
                     if (k.isNotEmpty()) env[k] = v
                 }
             }
+
+            extraEnv.forEach { (k, v) -> if (k.isNotBlank()) env[k] = v }
 
             val process = pb.start()
             val outputBuilder = StringBuilder()

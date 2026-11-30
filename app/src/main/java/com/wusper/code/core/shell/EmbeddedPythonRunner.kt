@@ -11,7 +11,7 @@ object EmbeddedPythonRunner {
      * Runs a python3 invocation (e.g., "python3 script.py --foo" or "python3 -c 'print(1+1)'")
      * directly on Wusper Code's embedded native CPython 3.11 interpreter.
      */
-    fun execute(command: String, workspaceDir: File): ShellExecutionResult {
+    fun execute(command: String, workspaceDir: File, extraEnv: Map<String, String> = emptyMap()): ShellExecutionResult {
         if (!isAvailable()) {
             return ShellExecutionResult(
                 exitCode = 127,
@@ -29,7 +29,7 @@ object EmbeddedPythonRunner {
         return runCatching {
             val py = Python.getInstance()
             val mod = py.getModule("wusper_runner")
-            val resultTuple = mod.callAttr("run_python_command", rawArgs, workspaceDir.absolutePath).asList()
+            val resultTuple = mod.callAttr("run_python_command", rawArgs, workspaceDir.absolutePath, extraEnv).asList()
             val exitCode = resultTuple[0].toInt()
             val output = resultTuple[1].toString()
             ShellExecutionResult(exitCode = exitCode, output = output)

@@ -23,6 +23,8 @@ enum class BlockType {
     EDIT,
     FETCH,
     TOOL,
+    ENV,
+    GITHUB,
     DONE
 }
 

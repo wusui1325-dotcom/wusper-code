@@ -75,6 +75,16 @@ class ContextBuilder {
             if (enabledExternalTools.isNotBlank()) {
                 appendLine("11. <tool name=\"TOOL_ID\" action=\"ACTION\">payload</tool> : Invoke a connected external tool.")
             }
+            val envNames = settings.envCards.map { it.name.trim() }.filter { it.isNotEmpty() }
+            if (envNames.isNotEmpty()) {
+                appendLine("11b. <env>ENV_CARD_NAME</env> : Activate a saved ENV card into shell & Python os.environ without exposing raw secrets. Available ENV cards: ${envNames.joinToString(", ")}.")
+            }
+            if (settings.githubPat.isNotBlank() || settings.tools.any { it.id == "github" && it.apiKeyOrToken.isNotBlank() }) {
+                appendLine("11c. <github>ACTION args...</github> : Native GitHub API tool (no git binary needed!). Actions: whoami | list_repos | create_repo <name> [private|public] [desc] | repo_info <owner/repo> | clone <owner/repo> [branch] [dir] | push <owner/repo> <branch> <subdir_or_.> | <commit_msg> | branches <owner/repo> | create_branch <owner/repo> <new> [from] | commits <owner/repo> [branch] | read_file <owner/repo> <path> [ref] | write_file <owner/repo> <path> <branch> <msg>\n<content> | issues <owner/repo> | create_issue <owner/repo> <title> | <body> | pulls <owner/repo> | create_pr <owner/repo> <head> <base> <title> | <body> | actions <owner/repo> | releases <owner/repo> | create_release <owner/repo> <tag> <name> | <body> | search_code <query>.")
+            }
+            appendLine("## EFFICIENCY & TOKEN SAVING")
+            appendLine("- Batch multiple independent <read>, <write>, <run>, <env>, or <github> tags in ONE turn instead of doing 1 small action per turn.")
+            appendLine("- Keep <thinking> and <working> concise. Do not repeat already-known files or instructions.")
             appendLine("12. <done>...</done> : FORMAL FINAL REPORT & completion signal. Write your clean, structured final report (Markdown supported, including tables) inside <done>...</done> when the task is complete. Everything before <done> automatically folds into a single collapsible work-process bar, leaving <done> cleanly displayed to the user. As long as you do NOT emit <done>, the harness continues executing.")
             appendLine()
             if (settings.saveCodeToWorkspaceInsteadOfReply) {
@@ -159,25 +169,33 @@ class ContextBuilder {
                     LlmMessage("user", prefix + msg.text + attachText)
                 }
                 MessageRole.ASSISTANT -> {
-                    val rebuilt = msg.blocks.joinToString("\n") { b ->
+                    val rebuilt = msg.blocks.mapNotNull { b ->
                         when (b.type) {
-                            BlockType.THINKING -> "<thinking>${b.content.take(1200)}</thinking>"
-                            BlockType.WORKING -> "<working>${b.content}</working>"
+                            BlockType.THINKING -> if (settings.tokenSaverMode) null else "<thinking>${b.content.take(800)}</thinking>"
+                            BlockType.WORKING -> if (settings.tokenSaverMode) null else "<working>${b.content.take(600)}</working>"
                             BlockType.REPLY -> "<reply>${b.content}</reply>"
                             BlockType.RUN -> "<run>${b.content}</run>"
                             BlockType.SUBAGENT -> "<subagent>${b.content}</subagent>"
-                            BlockType.ASK -> "<ask>${b.content}</ask>"
-                            BlockType.READ -> "<read path=\"${b.attributes["path"].orEmpty()}\">${b.content}</read>"
-                            BlockType.WRITE -> "<write path=\"${b.attributes["path"].orEmpty()}\">${b.content}</write>"
-                            BlockType.EDIT -> "<edit path=\"${b.attributes["path"].orEmpty()}\">${b.content}</edit>"
+                            BlockType.ASK -> "<ask>${b.content.take(600)}</ask>"
+                            BlockType.READ -> "<read path=\"${b.attributes["path"].orEmpty()}\"/>"
+                            BlockType.WRITE -> if (settings.tokenSaverMode) "<write path=\"${b.attributes["path"].orEmpty()}\">[saved ${b.content.length} chars]</write>" else "<write path=\"${b.attributes["path"].orEmpty()}\">${b.content}</write>"
+                            BlockType.EDIT -> "<edit path=\"${b.attributes["path"].orEmpty()}\">${b.content.take(600)}</edit>"
                             BlockType.FETCH -> "<fetch>${b.content}</fetch>"
                             BlockType.TOOL -> "<tool name=\"${b.attributes["name"].orEmpty()}\" action=\"${b.attributes["action"].orEmpty()}\">${b.content}</tool>"
+                            BlockType.ENV -> "<env>${b.content}</env>"
+                            BlockType.GITHUB -> "<github>${b.content}</github>"
                             BlockType.DONE -> "<done>${b.content}</done>"
                         }
-                    }.ifBlank { msg.text }
+                    }.joinToString("\n").ifBlank { msg.text.ifBlank { "(step completed)" } }
                     LlmMessage("assistant", rebuilt)
                 }
-                MessageRole.SYSTEM_TOOL -> LlmMessage("user", msg.text)
+                MessageRole.SYSTEM_TOOL -> {
+                    val isRecent = history.size - history.indexOf(msg) <= 4
+                    val body = if (settings.tokenSaverMode && !isRecent && msg.text.length > 700) {
+                        msg.text.take(650) + "\n...[older tool output compacted to save tokens]"
+                    } else msg.text
+                    LlmMessage("user", body)
+                }
             }
         }
 
